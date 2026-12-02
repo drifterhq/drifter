@@ -496,7 +496,7 @@ impl State {
         if self.paper.drift <= 0.0 {
             return Some(LIVE_STILL);
         }
-        let step = match self.paper_smooth && seen >= LIVE_SLIVER {
+        let step = match self.paper_smooth && seen >= LIVE_SLIVER && self.held_by_fullscreen().is_none() {
             true => LIVE_SMOOTH,
             false => LIVE_EVERY,
         };

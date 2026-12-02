@@ -103,7 +103,8 @@ Version numbers follow [Semantic Versioning](https://semver.org/).
   frame, so the motion is smooth. Before, it changed four times a second.
   Other machines keep the slow, low-power drawing.
 - Shader wallpapers: a wallpaper that a full-screen window hides is no longer
-  drawn. A wallpaper that is almost hidden is drawn at the slow rate.
+  drawn. A wallpaper that is almost hidden, or that sits behind a full-screen
+  window, is drawn at the slow rate.
 
 ### Fixed
 
