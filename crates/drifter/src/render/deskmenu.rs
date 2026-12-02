@@ -32,6 +32,8 @@ pub(super) struct Ripple {
     pub sheet: super::wallpaper::Sheet,
     pub size: (i32, i32),
     pub drops: Vec<(Vec2, Instant)>,
+    pub head: usize,
+    pub paper: Option<smithay::backend::renderer::element::Id>,
 }
 
 pub(super) struct Alert {
@@ -132,31 +134,62 @@ impl State {
     }
 
     pub(super) fn shoot_paper(&mut self, paper: &mut Backdrop) -> Option<(smithay::backend::renderer::gles::GlesTexture, (i32, i32))> {
-        use smithay::backend::renderer::Bind;
-        use smithay::backend::renderer::damage::OutputDamageTracker;
-        use smithay::utils::{Buffer as BufferCoord, Physical, Size};
+        let whole = self.physical();
+        let size = (whole.x as i32, whole.y as i32);
+        let (pieces, _) = self.paper_shot(paper);
+        let mut canvas = self.renderer.canvas(DrmFourcc::Abgr8888, size.into()).ok()?;
+        self.shoot_onto(pieces, &mut canvas, size)?;
+        match canvas {
+            crate::paint::Canvas::Gles(texture) => Some((texture, size)),
+            _ => None,
+        }
+    }
 
-        let scale = self.heads.get(self.at).map_or(1.0, |head| head.scale);
+    fn paper_shot(&mut self, paper: &mut Backdrop) -> (Vec<Skin>, Option<smithay::backend::renderer::element::Id>) {
         let view = (self.mode, self.screen, self.world, self.camera);
         let clock = self.paper_clock();
         let mut pieces = Vec::new();
-        paper_pieces(&mut self.renderer, paper, view, 1.0, (clock, None), &mut pieces);
+        let id = paper_pieces(&mut self.renderer, paper, view, 1.0, (clock, None), &mut pieces);
+        (pieces, id)
+    }
+
+    fn shoot_onto(&mut self, pieces: Vec<Skin>, canvas: &mut crate::paint::Canvas, size: (i32, i32)) -> Option<()> {
+        use smithay::backend::renderer::Bind;
+        use smithay::backend::renderer::damage::OutputDamageTracker;
+        use smithay::utils::{Physical, Size};
+
+        let scale = self.heads.get(self.at).map_or(1.0, |head| head.scale);
         let shown: Vec<Shown> = pieces
             .into_iter()
             .map(|piece| RescaleRenderElement::from_element(piece, (0, 0).into(), scale))
             .collect();
-        let whole = self.physical();
-        let size = Size::<i32, Physical>::from((whole.x as i32, whole.y as i32));
-        let buffer_size = Size::<i32, BufferCoord>::from((size.w, size.h));
-        let mut canvas = self.renderer.canvas(DrmFourcc::Abgr8888, buffer_size).ok()?;
-        {
-            let mut target = self.renderer.bind(&mut canvas).ok()?;
-            let mut tracker = OutputDamageTracker::new(size, 1.0, Transform::Normal);
-            tracker.render_output(&mut self.renderer, &mut target, 0, &shown, self.clear).ok()?;
+        let mut target = self.renderer.bind(canvas).ok()?;
+        let mut tracker = OutputDamageTracker::new(Size::<i32, Physical>::from(size), 1.0, Transform::Normal);
+        tracker.render_output(&mut self.renderer, &mut target, 0, &shown, self.clear).ok()?;
+        Some(())
+    }
+
+    fn refresh_ripple(&mut self) {
+        let Some((snapshot, size, had)) = self
+            .ripple
+            .as_ref()
+            .map(|ripple| (ripple.snapshot.clone(), ripple.size, ripple.paper.clone()))
+        else {
+            return;
+        };
+        let Some(mut paper) = self.wallpaper.take() else {
+            return;
+        };
+        let (pieces, id) = self.paper_shot(&mut paper);
+        self.wallpaper = Some(paper);
+        if id.is_none() || id == had {
+            return;
         }
-        match canvas {
-            crate::paint::Canvas::Gles(texture) => Some((texture, (size.w, size.h))),
-            _ => None,
+        let mut canvas = crate::paint::Canvas::Gles(snapshot);
+        if self.shoot_onto(pieces, &mut canvas, size).is_some()
+            && let Some(ripple) = self.ripple.as_mut()
+        {
+            ripple.paper = id;
         }
     }
 
@@ -165,7 +198,8 @@ impl State {
         if !wanted {
             return;
         }
-        if let Some(ripple) = self.ripple.as_mut() {
+        let head = self.at;
+        if let Some(ripple) = self.ripple.as_mut().filter(|ripple| ripple.head == head) {
             if ripple.drops.len() >= drifter_core::ripple::DROPS {
                 ripple.drops.remove(0);
             }
@@ -190,6 +224,8 @@ impl State {
             sheet,
             size,
             drops: vec![(at, Instant::now())],
+            head: self.at,
+            paper: None,
         });
     }
 
@@ -202,6 +238,13 @@ impl State {
             self.ripple = None;
             return;
         }
+        if ripple.head != self.at {
+            return;
+        }
+        self.refresh_ripple();
+        let Some(ripple) = self.ripple.as_mut() else {
+            return;
+        };
         let Some(Some(program)) = self.ripple_program.as_ref() else {
             self.ripple = None;
             return;

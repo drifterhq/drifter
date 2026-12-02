@@ -1132,7 +1132,7 @@ impl State {
             .as_ref()
             .map(|(_, since)| drifter_core::motion::smooth(since.elapsed().as_secs_f64() / PAPER_FADE.as_secs_f64()));
         let view = (self.mode, self.screen, self.world, self.camera);
-        if let Some(ripple) = self.ripple.as_ref() {
+        if let Some(ripple) = self.ripple.as_ref().filter(|ripple| ripple.head == self.at) {
             elements.push(Skin::Texture(element(&ripple.sheet.buffer, Rect::new(Vec2::ZERO, self.screen), 1.0)));
         }
         let clock = self.paper_clock();

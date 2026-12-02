@@ -111,6 +111,10 @@ Version numbers follow [Semantic Versioning](https://semver.org/).
 - Settings no longer closes when you scroll on the About page. The live logo
   now asks for one redraw at a time. Before, each scroll added more redraws
   until the desktop dropped the window.
+- Right-click ripple: a shader wallpaper now keeps moving under the ripple.
+  Before, the wallpaper stopped while the ripple ran and then jumped ahead.
+- Right-click ripple: with two or more screens, the ripple now shows only on
+  the screen you clicked.
 
 ## [0.1.0] - 2026-11-04
 
