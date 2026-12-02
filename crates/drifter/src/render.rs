@@ -124,6 +124,8 @@ const CLOSE_PATIENCE: Duration = Duration::from_secs(2);
 const PAPER_FADE: Duration = Duration::from_millis(1500);
 const STYLE_FADE: Duration = Duration::from_millis(2000);
 const LIVE_EVERY: Duration = Duration::from_millis(250);
+const LIVE_SMOOTH: Duration = Duration::from_millis(8);
+const LIVE_SLIVER: f64 = 0.1;
 const LIVE_STILL: Duration = Duration::from_secs(10);
 const PANEL_ALPHA: u8 = 235;
 const TICK: Duration = Duration::from_millis(8);
@@ -196,6 +198,7 @@ struct Head {
     vrr_refused: bool,
     vrr_idle: Option<Instant>,
     vrr_modeset: Option<bool>,
+    paper_seen: f64,
     copy_stamp: u64,
     asleep: bool,
     vblank: Option<Duration>,
@@ -736,6 +739,8 @@ pub struct State {
     genie: Option<Option<smithay::backend::renderer::gles::GlesTexProgram>>,
     minimize_effect: drifter_core::Minimize,
     paper_reacts: bool,
+    paper_smooth: bool,
+    paper_id: Option<smithay::backend::renderer::element::Id>,
     gl_name: String,
     kept: std::collections::HashMap<u64, (Tex, Vec2, f32)>,
     zone_glide: Option<(Rect, Instant)>,
@@ -849,11 +854,16 @@ impl State {
         if self.dark {
             return rest;
         }
+        let every = (0..self.heads.len())
+            .filter(|index| !self.heads[*index].asleep && self.mirror_source(&self.heads[*index]).is_none())
+            .filter_map(|index| self.live_pace(index))
+            .min();
         let live = self
             .wallpaper
             .as_ref()
             .and_then(|paper| paper.live.as_ref())
-            .map(|live| live.wait(self.live_every()));
+            .zip(every)
+            .map(|(live, every)| live.wait(every));
         match (rest, live) {
             (Some(rest), Some(live)) => Some(rest.min(live)),
             (rest, live) => rest.or(live),
@@ -922,6 +932,7 @@ impl State {
     }
 
     fn gather_elements(&mut self) -> Vec<Skin> {
+        self.paper_id = None;
         let live = self.at == self.hand;
         if self.client_lock.is_some() {
             let mut elements = match live {
@@ -1129,7 +1140,7 @@ impl State {
         let revealing = self.paper_reveal_elements(&mut elements);
         if let Some(paper) = self.wallpaper.as_mut() {
             let alpha = if revealing { 1.0 } else { fading.unwrap_or(1.0) as f32 };
-            paper_pieces(&mut self.renderer, paper, view, alpha, (clock, Some(every)), &mut elements);
+            self.paper_id = paper_pieces(&mut self.renderer, paper, view, alpha, (clock, every), &mut elements);
         }
         if let (Some((old, _)), Some(t), false) = (self.fading.as_mut(), fading, revealing)
             && t < 1.0
@@ -1374,13 +1385,14 @@ impl State {
         let clear = self.clear;
         let tearing = self.wants_tearing();
         let frames = self.heads[at].frames;
+        let watch = self.paper_id.take();
         let State {
             heads, renderer, ..
         } = self;
         let head = &mut heads[at];
-        let empty = head
+        let (empty, seen) = head
             .compositor
-            .render_frame(renderer, &shown, clear, tearing)
+            .render_frame(renderer, &shown, clear, tearing, watch.as_ref())
             .map_err(|e| {
                 if frames == 0 {
                     format!(
@@ -1393,6 +1405,11 @@ impl State {
                     format!("render on {} failed after {frames} frames: {e}", head.name)
                 }
             })?;
+        match (watch.is_some(), seen) {
+            (true, Some(area)) => head.paper_seen = area as f64 / (head.pixels.x * head.pixels.y).max(1.0),
+            (true, None) => {}
+            (false, _) => head.paper_seen = 0.0,
+        }
 
         self.draw_mirrors(at, clear);
         self.serve_copies(&shown, !empty);
@@ -1892,7 +1909,8 @@ fn paper_pieces(
     alpha: f32,
     (clock, every): (f64, Option<Duration>),
     elements: &mut Vec<Skin>,
-) {
+) -> Option<smithay::backend::renderer::element::Id> {
+    use smithay::backend::renderer::element::Element;
     let whole = paper.paper(screen);
     let near = wallpaper::live_pointer(paper, (mode, screen, world, camera), whole).filter(|_| every.is_some());
     if let Some((buffer, size)) = paper
@@ -1903,8 +1921,10 @@ fn paper_pieces(
         let seen = drifter_core::wallpaper::place(mode, whole, screen, world, &camera)
             .seen(screen)
             .onto(whole, size);
-        elements.push(Skin::Texture(faded(&buffer, seen.source, seen.target, alpha)));
-        return;
+        let piece = faded(&buffer, seen.source, seen.target, alpha);
+        let id = piece.id().clone();
+        elements.push(Skin::Texture(piece));
+        return Some(id);
     }
     let laid = paper.laid(mode, screen, world, &camera);
     let now = Instant::now();
@@ -1927,6 +1947,7 @@ fn paper_pieces(
             elements.push(Skin::Texture(faded(buffer, piece.source, piece.target, alpha)));
         }
     }
+    None
 }
 
 fn element(buffer: &TextureBuffer<Tex>, rect: Rect, alpha: f32) -> TextureRenderElement<Tex> {

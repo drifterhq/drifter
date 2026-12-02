@@ -99,6 +99,11 @@ Version numbers follow [Semantic Versioning](https://semver.org/).
   page with that name.
 - Smooth scrolling is off by default. A mouse wheel moves the page at once.
   A touchpad already moves the page with your fingers.
+- Shader wallpapers: a strong graphics card now draws the wallpaper on every
+  frame, so the motion is smooth. Before, it changed four times a second.
+  Other machines keep the slow, low-power drawing.
+- Shader wallpapers: a wallpaper that a full-screen window hides is no longer
+  drawn. A wallpaper that is almost hidden is drawn at the slow rate.
 
 ### Fixed
 

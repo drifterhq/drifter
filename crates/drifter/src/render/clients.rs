@@ -297,9 +297,9 @@ impl State {
                 .collect();
             let State { heads, renderer, .. } = self;
             let head = &mut heads[index];
-            match head.compositor.render_frame(renderer, &shown, clear, false) {
-                Ok(true) => continue,
-                Ok(false) => {}
+            match head.compositor.render_frame(renderer, &shown, clear, false, None) {
+                Ok((true, _)) => continue,
+                Ok((false, _)) => {}
                 Err(error) => {
                     log!("drifter: mirror {} failed: {error}", head.name);
                     continue;

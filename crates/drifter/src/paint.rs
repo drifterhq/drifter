@@ -7,7 +7,7 @@ use smithay::backend::drm::DrmDeviceFd;
 use smithay::backend::drm::compositor::{DrmCompositor, FrameFlags};
 use smithay::backend::drm::exporter::gbm::GbmFramebufferExporter;
 use smithay::backend::renderer::damage::OutputDamageTracker;
-use smithay::backend::renderer::element::RenderElement;
+use smithay::backend::renderer::element::{Id, RenderElement, RenderElementStates};
 use smithay::backend::renderer::gles::{
     GlesError, GlesFrame, GlesMapping, GlesRenderer, GlesTarget, GlesTexture,
 };
@@ -85,14 +85,20 @@ impl Scanout {
         elements: &[E],
         clear: Color32F,
         eager: bool,
-    ) -> Result<bool, String> {
+        watch: Option<&Id>,
+    ) -> Result<(bool, Option<usize>), String> {
         let flags = match eager {
             true => FrameFlags::DEFAULT | FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY,
             false => FrameFlags::DEFAULT,
         };
+        let area = |states: &RenderElementStates| {
+            watch
+                .and_then(|id| states.states.get(id))
+                .map(|state| state.visible_area)
+        };
         each!(self, compositor => compositor
         .render_frame(renderer, elements, clear, flags)
-        .map(|result| result.is_empty)
+        .map(|result| (result.is_empty, area(&result.states)))
         .map_err(|e| e.to_string()),
         screen => {
             let age = usize::from(screen.drawn);
@@ -102,8 +108,9 @@ impl Scanout {
                 .render_output(renderer, &mut target, age, elements, clear)
                 .map_err(|e| format!("{e:?}"))?;
             let empty = result.damage.is_none_or(|damage| damage.is_empty());
+            let seen = area(&result.states);
             screen.drawn = true;
-            Ok(empty)
+            Ok((empty, seen))
         })
     }
 

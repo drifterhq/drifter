@@ -316,6 +316,7 @@ impl State {
             vrr_refused: false,
             vrr_idle: None,
             vrr_modeset: None,
+            paper_seen: 1.0,
             copy_stamp: 0,
             asleep: false,
             vblank: None,

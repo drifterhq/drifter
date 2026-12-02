@@ -30,16 +30,18 @@ struct Art {
     used: Instant,
     shown: (f64, f64),
     lens: Option<(i32, i32, i32, i32)>,
+    held: bool,
 }
 
 pub(super) struct Live {
     program: GlesPixelProgram,
     half: bool,
+    strips: i32,
     arts: Vec<Art>,
 }
 
 impl Live {
-    pub(super) fn compile(renderer: &mut Painter, path: &Path) -> Option<Live> {
+    pub(super) fn compile(renderer: &mut Painter, path: &Path, smooth: bool) -> Option<Live> {
         let Painter::Gles(gles) = renderer else {
             return None;
         };
@@ -60,6 +62,7 @@ impl Live {
             Ok(program) => Some(Live {
                 program,
                 half: drifter_core::shader::half(path),
+                strips: if smooth { 1 } else { STRIPS },
                 arts: Vec::new(),
             }),
             Err(error) => {
@@ -96,6 +99,7 @@ impl Live {
         }
         let art = self.arts.iter_mut().find(|art| art.size == size)?;
         art.used = Instant::now();
+        art.held = every.is_none();
         Some((art.front.buffer.clone(), Vec2::new(f64::from(size.0), f64::from(size.1))))
     }
 
@@ -132,11 +136,12 @@ impl Live {
     }
 
     pub(super) fn wait(&self, every: Duration) -> Duration {
-        if self.arts.is_empty() || self.arts.iter().any(|art| art.cycle.is_some()) {
+        if self.arts.is_empty() || self.arts.iter().any(|art| !art.held && art.cycle.is_some()) {
             return TICK;
         }
         self.arts
             .iter()
+            .filter(|art| !art.held)
             .map(|art| every.saturating_sub(art.started.elapsed()))
             .min()
             .unwrap_or(every)
@@ -158,6 +163,7 @@ impl Live {
             used: Instant::now(),
             shown: moment,
             lens: None,
+            held: false,
         });
         Ok(())
     }
@@ -170,6 +176,7 @@ impl Live {
         clock: f64,
         every: Duration,
     ) -> Result<(), String> {
+        let strips = self.strips;
         let art = &mut self.arts[at];
         if art.cycle.is_none() {
             if art.started.elapsed() < every {
@@ -186,14 +193,14 @@ impl Live {
             Some(back) => back,
             None => sheet(renderer, art.size)?,
         };
-        let top = art.size.1 * art.strip / STRIPS;
-        let bottom = art.size.1 * (art.strip + 1) / STRIPS;
+        let top = art.size.1 * art.strip / strips;
+        let bottom = art.size.1 * (art.strip + 1) / strips;
         let band = (0, top, art.size.0, (bottom - top).max(0));
         let painted = paint(&self.program, renderer, &mut back, art.size, paper, moment, Some(band), [0.0, 0.0, 0.0]);
         art.back = Some(back);
         painted?;
         art.strip += 1;
-        if art.strip >= STRIPS {
+        if art.strip >= strips {
             if let Some(back) = art.back.as_mut() {
                 std::mem::swap(&mut art.front, back);
             }
@@ -477,11 +484,23 @@ impl State {
         clock
     }
 
-    pub(super) fn live_every(&self) -> Duration {
-        match self.paper.drift > 0.0 {
-            true => LIVE_EVERY.div_f64(self.paper.drift.min(1.0)).min(LIVE_STILL),
-            false => LIVE_STILL,
+    pub(super) fn live_every(&self) -> Option<Duration> {
+        self.live_pace(self.at)
+    }
+
+    pub(super) fn live_pace(&self, index: usize) -> Option<Duration> {
+        let seen = self.heads.get(index).map_or(1.0, |head| head.paper_seen);
+        if seen <= 0.0 {
+            return None;
         }
+        if self.paper.drift <= 0.0 {
+            return Some(LIVE_STILL);
+        }
+        let step = match self.paper_smooth && seen >= LIVE_SLIVER {
+            true => LIVE_SMOOTH,
+            false => LIVE_EVERY,
+        };
+        Some(step.div_f64(self.paper.drift.min(1.0)).min(LIVE_STILL))
     }
 
     pub(super) fn load_wallpaper(&self, path: PathBuf) {
@@ -534,7 +553,7 @@ impl State {
         if let Some(pyramid) = pyramid {
             let shader = drifter_core::shader::is_shader(&path);
             let live = match shader {
-                true => Live::compile(&mut self.renderer, &path),
+                true => Live::compile(&mut self.renderer, &path, self.paper_smooth),
                 false => None,
             };
             let mut old = self.wallpaper.replace(Backdrop::new(pyramid, live, shader));

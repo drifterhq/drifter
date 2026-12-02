@@ -26,7 +26,9 @@ pub(super) fn wire(
                 state.presented(at, seen);
                 if let Err(error) = state.draw() {
                     state.stop(error);
+                    return;
                 }
+                state.tick();
             }
             DrmEvent::Error(error) => log!("drifter: drm event: {error}"),
         })
@@ -226,7 +228,7 @@ pub fn open(
     let wallpaper_element = wallpaper.map(|image| {
         let live = shader
             .as_deref()
-            .and_then(|path| super::wallpaper::Live::compile(&mut renderer, path));
+            .and_then(|path| super::wallpaper::Live::compile(&mut renderer, path, drifter_core::shader::strong_gpu(&gl)));
         Backdrop::new(
             drifter_core::tiles::Pyramid::build(image, world, screen),
             live,
@@ -662,6 +664,8 @@ pub fn open(
         genie: None,
         minimize_effect: config.motion.minimize,
         paper_reacts: config.workspace.wallpaper_pointer.unwrap_or_else(|| drifter_core::shader::strong_gpu(&gl)),
+        paper_smooth: drifter_core::shader::strong_gpu(&gl),
+        paper_id: None,
         gl_name: gl.clone(),
         kept: std::collections::HashMap::new(),
         zone_glide: None,

@@ -107,7 +107,7 @@ impl State {
         let clock = self.paper_clock();
         let every = self.live_every();
         if let Some(paper) = self.wallpaper.as_mut() {
-            paper_pieces(&mut self.renderer, paper, view, alpha, (clock, Some(every)), &mut elements);
+            self.paper_id = paper_pieces(&mut self.renderer, paper, view, alpha, (clock, every), &mut elements);
         }
         if let (Some(t), Some(frost)) = (flying, self.fly_frost.as_ref()) {
             let clear = drifter_core::motion::smooth(((t - FROST_FROM) / (1.0 - FROST_FROM)).clamp(0.0, 1.0));
