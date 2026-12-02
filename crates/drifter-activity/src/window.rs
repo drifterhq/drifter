@@ -262,6 +262,11 @@ impl Activity {
         self.model.cores = fresh.cores;
         self.model.pressure = fresh.pressure;
         self.model.now = fresh.now;
+        self.model.gpus = fresh.gpus;
+        self.model.gpu = self.model.gpu.min(self.model.gpus.len().saturating_sub(1));
+        if self.model.view == View::Gpu && self.model.gpus.is_empty() {
+            self.model.view = View::Apps;
+        }
         if let Some(power) = fresh.power {
             self.model.power = power;
         }
@@ -413,7 +418,7 @@ impl Activity {
     }
 
     fn wheel(&mut self, by: f64, click: bool) {
-        if !(click && self.smooth) || self.model.view == View::Hour {
+        if !(click && self.smooth) || !self.model.view.lists() {
             if let Some(glide) = self.glide.take() {
                 self.model.scroll = glide.to;
                 self.stale = true;
@@ -460,7 +465,7 @@ impl Activity {
         }
         let scrolled = std::mem::take(&mut self.scrolled_only);
         if scrolled
-            && self.model.view != View::Hour
+            && self.model.view.lists()
             && let (Some(mut frame), Some(tall)) = (self.last.take(), self.tall.as_ref())
         {
             self.look.scroll_into(&mut frame, self.view(), &self.model, tall);
@@ -470,7 +475,7 @@ impl Activity {
         }
         let (image, tall) = {
             let fonts = self.fonts();
-            let tall = (self.model.view != View::Hour).then(|| self.look.body_layer(self.view(), &self.model, &fonts, &self.icons));
+            let tall = self.model.view.lists().then(|| self.look.body_layer(self.view(), &self.model, &fonts, &self.icons));
             (self.look.paint(self.view(), &self.model, &fonts, &self.icons), tall)
         };
         self.tall = tall;
@@ -744,6 +749,10 @@ impl Activity {
             }
             Hit::Reopen => self.reopen(),
             Hit::Measure(measure) => self.model.measure = measure,
+            Hit::Gpu(index) => {
+                self.model.gpu = index;
+                self.model.scroll = 0.0;
+            }
             Hit::Chart(at) => {
                 self.model.cursor = self.model.hour.get(at).map(|reading| reading.at);
                 self.scrubbing = true;
@@ -832,9 +841,10 @@ impl Activity {
 
     fn key(&mut self, event: &KeyEvent) {
         self.scrolled_only = false;
+        let views = self.model.views();
         let step_view = |now: View, way: isize| -> View {
-            let at = View::ALL.iter().position(|each| *each == now).unwrap_or(0) as isize;
-            View::ALL[(at + way).rem_euclid(View::ALL.len() as isize) as usize]
+            let at = views.iter().position(|each| *each == now).unwrap_or(0) as isize;
+            views[(at + way).rem_euclid(views.len() as isize) as usize]
         };
         match event.keysym {
             Keysym::Tab | Keysym::ISO_Left_Tab => {
@@ -882,7 +892,7 @@ impl Activity {
             _ => match event.utf8.as_deref() {
                 Some(text) if !text.chars().any(char::is_control) && !self.mods.ctrl && !self.mods.logo => {
                     self.model.query.push_str(text);
-                    if self.model.view == View::Hour {
+                    if !self.model.view.lists() {
                         self.model.view = View::Everything;
                     }
                 }

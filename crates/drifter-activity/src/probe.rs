@@ -1,6 +1,7 @@
 use std::ffi::CString;
 use std::time::Duration;
 
+use drifter_core::activity::gpu::{Gpu, Reader};
 use drifter_core::activity::hour::{self, Reading};
 use drifter_core::activity::look::{Disk, Power};
 use drifter_core::activity::{self, Group, Grouping, Memory, Snapshot};
@@ -17,6 +18,7 @@ pub struct Fresh {
     pub power: Option<Option<Power>>,
     pub disk: Option<Option<Disk>>,
     pub hour: Option<Vec<Reading>>,
+    pub gpus: Vec<Gpu>,
     pub now: u64,
 }
 
@@ -33,6 +35,7 @@ pub fn start(out: Sender<Fresh>) {
         let uid = activity::own_uid();
         let mut apps = desktop::installed();
         let mut before: Option<Snapshot> = None;
+        let mut cards = Reader::start();
         let mut tick: u64 = 0;
         loop {
             let snapshot = activity::read_snapshot();
@@ -59,6 +62,7 @@ pub fn start(out: Sender<Fresh>) {
                 power: (tick % 5 == 0).then(activity::read_power),
                 disk: (tick % 30 == 0).then(root_disk),
                 hour,
+                gpus: cards.read(),
                 now: now(),
             };
             let first = before.is_none();

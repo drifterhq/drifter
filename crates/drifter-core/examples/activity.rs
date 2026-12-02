@@ -164,6 +164,40 @@ fn main() {
     model.measure = Measure::Cpu;
     save(&look.paint(size, &model, &fonts, &icons), &out.join("activity-hour-empty.png"));
 
+    use drifter_core::activity::gpu;
+    let names = "index,name,pci.bus_id,driver_version,vbios_version,pci.device_id,pcie.link.gen.current,pcie.link.gen.max,pcie.link.width.current,pcie.link.width.max,display_attached,display_active,persistence_mode,pstate,fan.speed,temperature.gpu,temperature.gpu.tlimit,temperature.memory,utilization.gpu,utilization.memory,utilization.encoder,utilization.decoder,utilization.jpeg,utilization.ofa,encoder.stats.sessionCount,memory.total,memory.reserved,memory.used,memory.free,power.draw,enforced.power.limit,power.limit,power.default_limit,power.min_limit,power.max_limit,clocks.current.graphics,clocks.current.sm,clocks.current.memory,clocks.current.video,clocks.max.graphics,clocks.max.sm,clocks.max.memory,compute_mode,gsp.mode.current,uuid,serial,clocks_event_reasons.gpu_idle,clocks_event_reasons.sw_power_cap,clocks_event_reasons.reliability";
+    let fields: Vec<String> = names.split(',').map(str::to_string).collect();
+    let line = "0, NVIDIA GeForce RTX 5060, 00000000:08:00.0, 615.78.08, 98.06.4E.80.50, 0x2D0510DE, 4, 4, 8, 8, Yes, Enabled, Disabled, P3, 0, 60, 29, N/A, 15, 3, 0, 0, 0, 0, 0, 8151, 386, 416, 7351, 30.13, 145.00, 145.00, 145.00, 123.00, 150.00, 982, 982, 7001, 1402, 3135, 3135, 14001, Default, Enabled, GPU-730750ee-c1ac-f662-6d25-7406f39cdcdd, 0, Not Active, Not Active, Active";
+    let (_, mut card) = gpu::nvidia_gpu(&fields, line).expect("the line reads");
+    card.facts.insert(card.facts.len() - 6, ("Card maker".to_string(), "PNY".to_string()));
+    card.users = vec![
+        gpu::User { pid: 912, name: "drifter".into(), kind: "Graphics".into(), load: Some(13.0), mem_mb: Some(279.0) },
+        gpu::User { pid: 2211, name: "firefox-esr".into(), kind: "Graphics".into(), load: Some(2.0), mem_mb: Some(164.0) },
+        gpu::User { pid: 3120, name: "blender".into(), kind: "Compute and graphics".into(), load: None, mem_mb: Some(1820.0) },
+        gpu::User { pid: 7001, name: "Xwayland".into(), kind: "Graphics".into(), load: None, mem_mb: Some(2.0) },
+    ];
+    model.gpus = vec![card];
+    for tick in 0..60 {
+        let load = 14.0 + 40.0 * ((tick as f64) / 7.0).sin().abs();
+        for gauge in &mut model.gpus[0].gauges {
+            if gauge.trace.is_some() {
+                gauge.trace = Some(load);
+            }
+        }
+        model.gpus[0].load = Some(load);
+        model.remember();
+    }
+    model.view = View::Gpu;
+    save(&look.paint(size, &model, &fonts, &icons), &out.join("activity-gpu.png"));
+    save(&light.paint(look.least(), &model, &fonts, &icons), &out.join("activity-gpu-small-light.png"));
+    model.scroll = look.most_scroll(look.least(), &model);
+    save(&light.paint(look.least(), &model, &fonts, &icons), &out.join("activity-gpu-small-end.png"));
+    model.scroll = 0.0;
+    model.view = View::Apps;
+    model.arrange();
+    save(&look.paint(size, &model, &fonts, &icons), &out.join("activity-apps-gpu.png"));
+    model.gpus.clear();
+
     use drifter_core::activity::glance;
     let card = drifter_core::glance::Card { width: glance::WIDTH, ..drifter_core::glance::Card::themed(&drifter_core::theme::DARK) };
     let card = drifter_core::glance::Card { back_alpha: 1.0, ..card };

@@ -67,7 +67,7 @@ fn build(model: &Model, said: &mut Option<(String, String)>) -> (TreeUpdate, Has
     let mut focus = ROOT;
 
     let mut tabs = Vec::new();
-    for view in View::ALL {
+    for view in model.views() {
         let id = node_id(&format!("view {view:?}"));
         let mut node = clickable(Role::Tab, view.name());
         node.set_selected(view == model.view);
@@ -110,6 +110,29 @@ fn build(model: &Model, said: &mut Option<(String, String)>) -> (TreeUpdate, Has
     nodes.push((table, list));
 
     let mut top = vec![bar, table];
+    if let Some(gpu) = model.shown_gpu().filter(|_| model.view == View::Gpu) {
+        let mut kids = Vec::new();
+        let gauges = gpu.gauges.iter().map(|gauge| format!("{}: {} {} {}", gauge.head, gauge.big, gauge.unit, gauge.note));
+        let facts = gpu.facts.iter().map(|(label, value)| format!("{label}: {value}"));
+        let users = model.gpu_rows(gpu).into_iter().map(|row| {
+            let load = row.load.map(activity::percent_words).unwrap_or_default();
+            let memory = row.mem_mb.map(|mb| activity::memory_words((mb * 1024.0) as u64)).unwrap_or_default();
+            format!("{}: GPU {load}, {memory}", row.name)
+        });
+        for (at, words) in gauges.chain(users).chain(facts).enumerate() {
+            let id = node_id(&format!("gpu {at}"));
+            let mut node = Node::new(Role::Label);
+            node.set_label(words.split_whitespace().collect::<Vec<_>>().join(" "));
+            nodes.push((id, node));
+            kids.push(id);
+        }
+        let panel = node_id("gpu");
+        let mut node = Node::new(Role::Group);
+        node.set_label(format!("{}, {}", gpu.name, gpu.detail));
+        node.set_children(kids);
+        nodes.push((panel, node));
+        top.push(panel);
+    }
     if let Some(group) = model.chosen() {
         let mut kids = Vec::new();
         let lines = [

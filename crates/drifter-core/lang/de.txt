@@ -5202,3 +5202,210 @@ How many lines tall a new window opens
 
 Open windows keep their size. Drag a window's edge to change it.
 = Offene Fenster behalten ihre Größe. Zieh am Rand eines Fensters, um sie zu ändern.
+
+Scroll for more
+= Scrollen für mehr
+
+No graphics card was found.
+= Keine Grafikkarte gefunden.
+
+Using this GPU
+= Nutzen diese GPU
+
+No app uses this GPU right now.
+= Gerade nutzt keine App diese GPU.
+
+{} of {} {}
+= {} von {} {}
+
+up to {} {}
+= bis zu {} {}
+
+Load
+= Auslastung
+
+Video memory
+= Grafikspeicher
+
+of {}
+= von {}
+
+limit {}°C
+= Grenze {}°C
+
+limit {} W
+= Grenze {} W
+
+Fan
+= Lüfter
+
+Core clock
+= Kerntakt
+
+Memory clock
+= Speichertakt
+
+of {} MHz
+= von {} MHz
+
+encode {} · decode {}
+= Kodieren {} · Dekodieren {}
+
+Performance state
+= Leistungszustand
+
+Shader clock
+= Shader-Takt
+
+Video clock
+= Videotakt
+
+Clocks held back by
+= Takt gebremst durch
+
+Idle
+= Leerlauf
+
+App clock setting
+= Takteinstellung einer App
+
+Power limit
+= Leistungsgrenze
+
+Hardware slowdown
+= Hardware-Drosselung
+
+Heat (hardware)
+= Hitze (Hardware)
+
+Power brake
+= Leistungsbremse
+
+Heat
+= Hitze
+
+Sync boost
+= Sync-Boost
+
+Board limit
+= Grenze der Karte
+
+Reliability
+= Zuverlässigkeit
+
+Memory reserved
+= Speicher reserviert
+
+Memory free
+= Speicher frei
+
+Memory total
+= Speicher gesamt
+
+Memory controller
+= Speichercontroller
+
+Power limit range
+= Bereich der Leistungsgrenze
+
+{} to {} W
+= {} bis {} W
+
+Default power limit
+= Standard-Leistungsgrenze
+
+Heat limit
+= Hitzegrenze
+
+Memory temperature
+= Speichertemperatur
+
+Encoder
+= Encoder
+
+{} · {} sessions
+= {} · {} Sitzungen
+
+Decoder
+= Decoder
+
+JPEG decoder
+= JPEG-Decoder
+
+Optical flow
+= Optischer Fluss
+
+PCIe link
+= PCIe-Verbindung
+
+{}, up to {}
+= {}, bis zu {}
+
+PCI address
+= PCI-Adresse
+
+Device ID
+= Geräte-ID
+
+Screen
+= Bildschirm
+
+In use
+= In Gebrauch
+
+Attached, not in use
+= Angeschlossen, nicht in Gebrauch
+
+None attached
+= Keiner angeschlossen
+
+Video BIOS
+= Video-BIOS
+
+Compute mode
+= Rechenmodus
+
+Persistence mode
+= Persistenzmodus
+
+GSP firmware
+= GSP-Firmware
+
+Serial
+= Seriennummer
+
+Driver {}
+= Treiber {}
+
+Compute
+= Rechnen
+
+Compute and graphics
+= Rechnen und Grafik
+
+{} graphics
+= {}-Grafik
+
+Card maker
+= Kartenhersteller
+
+{} to {} MHz
+= {} bis {} MHz
+
+Clock range in use
+= Taktbereich in Gebrauch
+
+Hardware clock range
+= Taktbereich der Hardware
+
+Boost clock
+= Boost-Takt
+
+Performance level
+= Leistungsstufe
+
+Shared memory
+= Geteilter Speicher
+
+Voltage
+= Spannung

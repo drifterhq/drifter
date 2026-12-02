@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use super::gpu::{Gauge, Gpu};
 use super::hour::{Moment, Reading};
 use super::{Column, Group, Impact, Kind, Memory, memory_words, percent_words};
 use crate::geom::{Rect, Vec2};
@@ -20,6 +21,12 @@ const ROW_H: f64 = 42.0;
 const MEMBER_H: f64 = 26.0;
 const MEMBERS_SHOWN: usize = 12;
 const HOLD_SECONDS: f64 = 1.2;
+const GPU_TOP: f64 = PAD + 60.0;
+const GPU_SEGMENT: f64 = 84.0;
+const GPU_ROW: f64 = 30.0;
+const GAUGES_MOST: usize = 8;
+const FACT_COLUMN: f64 = 200.0;
+const FACT_ROW: f64 = 20.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum View {
@@ -27,10 +34,11 @@ pub enum View {
     Background,
     Everything,
     Hour,
+    Gpu,
 }
 
 impl View {
-    pub const ALL: [View; 4] = [View::Apps, View::Background, View::Everything, View::Hour];
+    pub const ALL: [View; 5] = [View::Apps, View::Background, View::Everything, View::Hour, View::Gpu];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -38,14 +46,20 @@ impl View {
             View::Background => crate::lang::t("Background"),
             View::Everything => crate::lang::t("Everything"),
             View::Hour => crate::lang::t("Last hour"),
+            View::Gpu => "GPU",
         }
     }
 
     fn group(self) -> &'static str {
         match self {
             View::Hour => crate::lang::t("Look back"),
+            View::Gpu => crate::lang::t("Hardware"),
             _ => crate::lang::t("Running"),
         }
+    }
+
+    pub fn lists(self) -> bool {
+        !matches!(self, View::Hour | View::Gpu)
     }
 
     fn tint(self) -> [u8; 3] {
@@ -54,6 +68,7 @@ impl View {
             View::Background => [120, 128, 146],
             View::Everything => [94, 102, 128],
             View::Hour => [255, 149, 0],
+            View::Gpu => [46, 168, 112],
         }
     }
 
@@ -62,7 +77,7 @@ impl View {
             View::Apps => matches!(group.kind, Kind::App | Kind::Drifter),
             View::Background => matches!(group.kind, Kind::Background | Kind::System),
             View::Everything => true,
-            View::Hour => false,
+            View::Hour | View::Gpu => false,
         }
     }
 }
@@ -120,6 +135,38 @@ pub struct Model {
     pub measure: Measure,
     pub now: u64,
     pub hover: Option<String>,
+    pub gpus: Vec<Gpu>,
+    pub gpu: usize,
+    pub traces: HashMap<String, Vec<f64>>,
+}
+
+struct FactGrid {
+    columns: usize,
+    width: f64,
+    left: f64,
+    gap: f64,
+    top: f64,
+    rows: usize,
+    whole: usize,
+}
+
+pub struct GpuRow<'a> {
+    pub name: String,
+    pub kind: String,
+    pub group: Option<&'a Group>,
+    pub load: Option<f64>,
+    pub mem_mb: Option<f64>,
+}
+
+fn sum(a: Option<f64>, b: Option<f64>) -> Option<f64> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a + b),
+        (a, b) => a.or(b),
+    }
+}
+
+pub fn trace_key(gpu: &Gpu, head: &str) -> String {
+    format!("{}/{head}", gpu.slot)
 }
 
 impl Default for Model {
@@ -149,11 +196,55 @@ impl Default for Model {
             measure: Measure::Cpu,
             now: 0,
             hover: None,
+            gpus: Vec::new(),
+            gpu: 0,
+            traces: HashMap::new(),
         }
     }
 }
 
 impl Model {
+    pub fn views(&self) -> Vec<View> {
+        View::ALL.into_iter().filter(|view| *view != View::Gpu || !self.gpus.is_empty()).collect()
+    }
+
+    pub fn shown_gpu(&self) -> Option<&Gpu> {
+        self.gpus.get(self.gpu).or_else(|| self.gpus.first())
+    }
+
+    pub fn load_trace(&self, gpu: &Gpu) -> Option<&Vec<f64>> {
+        let gauge = gpu.gauges.iter().find(|gauge| gauge.trace.is_some())?;
+        self.traces.get(&trace_key(gpu, &gauge.head)).filter(|line| line.len() > 1)
+    }
+
+    pub fn gpu_rows<'a>(&'a self, gpu: &Gpu) -> Vec<GpuRow<'a>> {
+        let mut rows: Vec<(String, GpuRow<'a>)> = Vec::new();
+        for user in &gpu.users {
+            let group = self.groups.iter().find(|group| group.members.iter().any(|member| member.pid == user.pid));
+            let key = group.map_or_else(|| format!("pid {}", user.pid), |group| group.key.clone());
+            match rows.iter_mut().find(|(held, _)| *held == key) {
+                Some((_, row)) => {
+                    row.load = sum(row.load, user.load);
+                    row.mem_mb = sum(row.mem_mb, user.mem_mb);
+                }
+                None => rows.push((
+                    key,
+                    GpuRow {
+                        name: group.map_or_else(|| user.name.clone(), |group| group.name.clone()),
+                        kind: user.kind.clone(),
+                        group,
+                        load: user.load,
+                        mem_mb: user.mem_mb,
+                    },
+                )),
+            }
+        }
+        rows.sort_by(|(_, a), (_, b)| {
+            b.mem_mb.unwrap_or(0.0).total_cmp(&a.mem_mb.unwrap_or(0.0)).then(b.load.unwrap_or(0.0).total_cmp(&a.load.unwrap_or(0.0)))
+        });
+        rows.into_iter().map(|(_, row)| row).collect()
+    }
+
     pub fn count(&self, view: View) -> usize {
         self.groups.iter().filter(|group| view.holds(group)).count()
     }
@@ -204,6 +295,21 @@ impl Model {
         self.machine.push(self.cpu);
         let extra = self.machine.len().saturating_sub(HISTORY);
         self.machine.drain(..extra);
+        let mut fresh: Vec<(String, f64)> = Vec::new();
+        for gpu in &self.gpus {
+            for gauge in &gpu.gauges {
+                if let Some(value) = gauge.trace {
+                    fresh.push((trace_key(gpu, &gauge.head), value));
+                }
+            }
+        }
+        self.traces.retain(|key, _| fresh.iter().any(|(held, _)| held == key));
+        for (key, value) in fresh {
+            let line = self.traces.entry(key).or_default();
+            line.push(value);
+            let extra = line.len().saturating_sub(HISTORY);
+            line.drain(..extra);
+        }
     }
 }
 
@@ -252,14 +358,15 @@ impl Look {
     }
 
     pub fn least(&self) -> Vec2 {
-        Vec2::new(self.sidebar + 540.0 + self.inspector, 540.0)
+        Vec2::new(self.sidebar + 620.0 + self.inspector, 540.0)
     }
 
-    pub fn item_rect(&self, index: usize) -> Rect {
-        let heads = View::ALL[..=index.min(View::ALL.len() - 1)]
+    pub fn item_rect(&self, views: &[View], index: usize) -> Rect {
+        let heads = views
             .iter()
+            .take(index + 1)
             .enumerate()
-            .filter(|(at, view)| *at == 0 || View::ALL[at - 1].group() != view.group())
+            .filter(|(at, view)| *at == 0 || views[at - 1].group() != view.group())
             .count();
         Rect::new(
             Vec2::new(10.0, SIDE_TOP + heads as f64 * SIDE_HEAD + index as f64 * (self.item + 2.0)),
@@ -272,19 +379,60 @@ impl Look {
     }
 
     fn main(&self, size: Vec2, view: View) -> Rect {
-        let right = match view {
-            View::Hour => size.x,
-            _ => size.x - self.inspector,
+        let right = match view.lists() {
+            false => size.x,
+            true => size.x - self.inspector,
         };
         Rect::new(Vec2::new(self.sidebar, 0.0), Vec2::new(right - self.sidebar, size.y))
     }
 
-    fn tiles(&self, size: Vec2, view: View) -> Vec<Rect> {
+    fn tiles(&self, size: Vec2, view: View, count: usize) -> Vec<Rect> {
         let main = self.main(size, view);
-        let width = (main.size.x - PAD * 2.0 - 10.0 * 3.0) / 4.0;
-        (0..4)
+        let count = count.max(1);
+        let width = (main.size.x - PAD * 2.0 - 10.0 * (count - 1) as f64) / count as f64;
+        (0..count)
             .map(|at| Rect::new(Vec2::new(main.origin.x + PAD + at as f64 * (width + 10.0), PAD), Vec2::new(width, TILE_H)))
             .collect()
+    }
+
+    fn gpu_tile(&self, size: Vec2, model: &Model) -> Option<Rect> {
+        (model.view.lists() && !model.gpus.is_empty()).then(|| self.tiles(size, model.view, 5)[2])
+    }
+
+    fn gpu_segments(&self, size: Vec2, model: &Model) -> Vec<(usize, Rect)> {
+        if model.gpus.len() < 2 {
+            return Vec::new();
+        }
+        let main = self.main(size, View::Gpu);
+        let count = model.gpus.len().min(4);
+        let left = main.max().x - PAD - count as f64 * (GPU_SEGMENT + 2.0);
+        (0..count)
+            .map(|at| (at, Rect::new(Vec2::new(left + at as f64 * (GPU_SEGMENT + 2.0), PAD + 2.0), Vec2::new(GPU_SEGMENT, 26.0))))
+            .collect()
+    }
+
+    fn gauge_rects(&self, size: Vec2, count: usize) -> Vec<Rect> {
+        let main = self.main(size, View::Gpu);
+        let width = (main.size.x - PAD * 2.0 - 30.0) / 4.0;
+        (0..count.min(GAUGES_MOST))
+            .map(|at| {
+                let (column, row) = ((at % 4) as f64, (at / 4) as f64);
+                Rect::new(Vec2::new(main.origin.x + PAD + column * (width + 10.0), GPU_TOP + row * (TILE_H + 10.0)), Vec2::new(width, TILE_H))
+            })
+            .collect()
+    }
+
+    fn gpu_cards(&self, size: Vec2, gauges: usize) -> (Rect, Rect) {
+        let main = self.main(size, View::Gpu);
+        let rows = gauges.min(GAUGES_MOST).div_ceil(4) as f64;
+        let top = GPU_TOP + rows * (TILE_H + 10.0) + 4.0;
+        let inner = main.size.x - PAD * 2.0;
+        let left = (inner * 0.42).round();
+        let tall = (size.y - top - PAD).max(1.0);
+        (
+            Rect::new(Vec2::new(main.origin.x + PAD, top), Vec2::new(left, tall)),
+            Rect::new(Vec2::new(main.origin.x + PAD + left + 14.0, top), Vec2::new(inner - left - 14.0, tall)),
+        )
     }
 
     pub fn table_rect(&self, size: Vec2, view: View) -> Rect {
@@ -336,13 +484,35 @@ impl Look {
         out
     }
 
+    fn fact_grid(&self, card: Rect, count: usize) -> FactGrid {
+        let (pad, gap) = (14.0, 28.0);
+        let columns = (((card.size.x - pad * 2.0 + gap) / (FACT_COLUMN + gap)).floor() as usize).max(1);
+        let top = card.origin.y + HEAD_H + 12.0;
+        FactGrid {
+            columns,
+            width: (card.size.x - pad * 2.0 - gap * (columns - 1) as f64) / columns as f64,
+            left: card.origin.x + pad,
+            gap,
+            top,
+            rows: (((card.max().y - 8.0 - top) / FACT_ROW).floor() as usize).max(1),
+            whole: count.div_ceil(columns).max(1),
+        }
+    }
+
     pub fn most_scroll(&self, size: Vec2, model: &Model) -> f64 {
+        if model.view == View::Gpu {
+            let Some(gpu) = model.shown_gpu() else {
+                return 0.0;
+            };
+            let grid = self.fact_grid(self.gpu_cards(size, gpu.gauges.len()).1, gpu.facts.len());
+            return grid.whole.saturating_sub(grid.rows) as f64 * FACT_ROW;
+        }
         let whole = self.rows(model).last().map_or(0.0, |(y, h, _)| y + h);
         (whole.min(LAYER_MOST) - (self.body_rect(size, model.view).size.y - BODY_TRIM)).max(0.0)
     }
 
     pub fn over_list(&self, size: Vec2, view: View, at: Vec2) -> bool {
-        view != View::Hour && self.table_rect(size, view).contains(at)
+        view.lists() && self.table_rect(size, view).contains(at)
     }
 
     fn inspector_rect(&self, size: Vec2) -> Rect {
@@ -399,8 +569,9 @@ impl Look {
     }
 
     pub fn lit_target(&self, size: Vec2, model: &Model, fonts: &Fonts, at: Vec2) -> Option<Rect> {
-        for (index, view) in View::ALL.iter().enumerate() {
-            let rect = self.item_rect(index);
+        let views = model.views();
+        for (index, view) in views.iter().enumerate() {
+            let rect = self.item_rect(&views, index);
             if rect.contains(at) {
                 return (*view != model.view).then_some(rect);
             }
@@ -416,6 +587,18 @@ impl Look {
                 .into_iter()
                 .find(|(measure, rect)| rect.contains(at) && *measure != model.measure)
                 .map(|(_, rect)| rect);
+        }
+        if model.view == View::Gpu {
+            return self
+                .gpu_segments(size, model)
+                .into_iter()
+                .find(|(index, rect)| rect.contains(at) && *index != model.gpu)
+                .map(|(_, rect)| rect);
+        }
+        if let Some(tile) = self.gpu_tile(size, model)
+            && tile.contains(at)
+        {
+            return Some(tile);
         }
         if self.inspector_rect(size).contains(at) {
             if !model.chosen()?.can_stop() {
@@ -452,8 +635,9 @@ impl Look {
         if self.search_rect().contains(at) {
             return Some(Hit::Search);
         }
-        for (index, view) in View::ALL.iter().enumerate() {
-            if self.item_rect(index).contains(at) {
+        let views = model.views();
+        for (index, view) in views.iter().enumerate() {
+            if self.item_rect(&views, index).contains(at) {
                 return Some(Hit::View(*view));
             }
         }
@@ -474,6 +658,14 @@ impl Look {
                 return self.reading_at(area, model, at.x).map(Hit::Chart);
             }
             return None;
+        }
+        if model.view == View::Gpu {
+            return self.gpu_segments(size, model).into_iter().find(|(_, rect)| rect.contains(at)).map(|(index, _)| Hit::Gpu(index));
+        }
+        if let Some(tile) = self.gpu_tile(size, model)
+            && tile.contains(at)
+        {
+            return Some(Hit::View(View::Gpu));
         }
         if self.inspector_rect(size).contains(at) {
             let group = model.chosen()?;
@@ -541,6 +733,7 @@ impl Look {
         canvas.round_rect(Rect::new(Vec2::ZERO, size), 0.0, self.back, 1.0);
         match model.view {
             View::Hour => self.paint_hour(&mut canvas, size, model, fonts, icons),
+            View::Gpu => self.paint_gpu(&mut canvas, size, model, fonts, icons),
             _ => {
                 self.paint_tiles(&mut canvas, size, model, fonts);
                 self.paint_table(&mut canvas, size, model, fonts, icons);
@@ -579,9 +772,10 @@ impl Look {
         };
         let text = fonts.body.paint(&crate::glance::fit(fonts.body, &words, field.size.x - 20.0), ink);
         canvas.stamp(&text, Vec2::new(field.origin.x + 10.0, field.center().y - logical(&text).y / 2.0).round(), 1.0);
-        for (index, view) in View::ALL.iter().enumerate() {
-            let rect = self.item_rect(index);
-            if index == 0 || View::ALL[index - 1].group() != view.group() {
+        let views = model.views();
+        for (index, view) in views.iter().enumerate() {
+            let rect = self.item_rect(&views, index);
+            if index == 0 || views[index - 1].group() != view.group() {
                 let words = fonts.small.paint_weight(view.group(), self.dim, 600.0);
                 let at = Vec2::new(22.0, rect.origin.y - 8.0 - logical(&words).y);
                 canvas.stamp(&words, at.round(), 0.85);
@@ -594,12 +788,17 @@ impl Look {
             view_glyph(canvas, *view, icon);
             let label = fonts.body.paint(view.name(), self.ink);
             canvas.stamp(&label, Vec2::new(icon.max().x + 10.0, rect.center().y - logical(&label).y / 2.0).round(), 1.0);
-            if *view != View::Hour {
+            let aside = match *view {
+                View::Hour => None,
+                View::Gpu => model.shown_gpu().and_then(|gpu| gpu.load).map(percent_words),
+                _ => Some(model.count(*view).to_string()),
+            };
+            if let Some(aside) = aside {
                 let (ink, alpha) = match *view == model.view {
                     true => ([255, 255, 255], 0.8),
                     false => (self.dim, 0.9),
                 };
-                let count = fonts.small.paint_even_digits(&model.count(*view).to_string(), ink);
+                let count = fonts.small.paint_even_digits(&aside, ink);
                 canvas.stamp(&count, Vec2::new(rect.max().x - 10.0 - logical(&count).x, rect.center().y - logical(&count).y / 2.0).round(), alpha);
             }
         }
@@ -621,7 +820,29 @@ impl Look {
     }
 
     fn paint_tiles(&self, canvas: &mut Canvas, size: Vec2, model: &Model, fonts: &Fonts) {
-        let tiles = self.tiles(size, model.view);
+        let gpu = model.shown_gpu();
+        let mut tiles = self.tiles(size, model.view, 4 + usize::from(gpu.is_some()));
+        if let Some(gpu) = gpu {
+            let tile = tiles.remove(2);
+            let head = crate::glance::fit(fonts.small, &format!("GPU · {}", gpu.short()), tile.size.x - 24.0);
+            let big = match (gpu.load, gpu.memory) {
+                (Some(load), _) => percent_words(load),
+                (None, Some((used, _))) => memory_words((used * 1024.0) as u64),
+                (None, None) => "—".to_string(),
+            };
+            let below = self.tile_frame(canvas, tile, fonts, &head, &big, "");
+            match (model.load_trace(gpu), gpu.memory) {
+                (Some(line), _) => {
+                    let spark = Rect::new(Vec2::new(tile.origin.x + 12.0, below + 2.0), Vec2::new(tile.size.x - 24.0, tile.max().y - below - 10.0));
+                    paint_spark(canvas, spark, line, 100.0, false);
+                }
+                (None, Some((used, total))) if total > 0.0 => {
+                    let track = Rect::new(Vec2::new(tile.origin.x + 12.0, below + 6.0), Vec2::new(tile.size.x - 24.0, 4.0));
+                    meter(canvas, track, used / total, self.ink, crate::activity::tone(self.ink, used / total * 100.0));
+                }
+                _ => {}
+            }
+        }
         let cores = crate::lang::tf("CPU · {} cores", &[&(model.cores)]);
         let below = self.tile_frame(canvas, tiles[0], fonts, &cores, &percent_words(model.cpu), "");
         let spark = Rect::new(Vec2::new(tiles[0].origin.x + 12.0, below + 2.0), Vec2::new(tiles[0].size.x - 24.0, tiles[0].max().y - below - 10.0));
@@ -664,7 +885,8 @@ impl Look {
                 let running = model.groups.iter().map(|group| group.members.len()).sum::<usize>();
                 let below = self.tile_frame(canvas, tiles[2], fonts, crate::lang::t("Running"), &running.to_string(), "processes");
                 let apps = model.count(View::Apps);
-                let note = fonts.small.paint(&crate::lang::tf("{} apps · on wall power", &[&(apps)]), self.dim);
+                let words = crate::lang::tf("{} apps · on wall power", &[&(apps)]);
+                let note = fonts.small.paint(&crate::glance::fit(fonts.small, &words, tiles[2].size.x - 24.0), self.dim);
                 canvas.stamp(&note, Vec2::new(tiles[2].origin.x + 12.0, below + 8.0).round(), 1.0);
             }
         }
@@ -705,6 +927,150 @@ impl Look {
         let tall = self.body_layer(size, model, fonts, icons);
         let shown = self.visible_body(size, model.view);
         stamp_rows(canvas, &tall, shown, model.scroll);
+    }
+
+    fn paint_gauge(&self, canvas: &mut Canvas, rect: Rect, gauge: &Gauge, trace: Option<&Vec<f64>>, fonts: &Fonts) {
+        let room = rect.size.x - 24.0;
+        let below = self.tile_frame(canvas, rect, fonts, &crate::glance::fit(fonts.small, &gauge.head, room), &gauge.big, &gauge.unit);
+        if let Some(line) = trace.filter(|line| line.len() > 1) {
+            let spark = Rect::new(Vec2::new(rect.origin.x + 12.0, below + 2.0), Vec2::new(room, rect.max().y - below - 10.0));
+            paint_spark(canvas, spark, line, 100.0, false);
+            return;
+        }
+        let mut y = below + 8.0;
+        if let Some(level) = gauge.level {
+            let track = Rect::new(Vec2::new(rect.origin.x + 12.0, below + 6.0), Vec2::new(room, 4.0));
+            meter(canvas, track, level, self.ink, crate::activity::tone(self.ink, level * 100.0));
+            y = track.max().y + 6.0;
+        }
+        if !gauge.note.is_empty() {
+            let note = fonts.small.paint(&crate::glance::fit(fonts.small, &gauge.note, room), self.dim);
+            canvas.stamp(&note, Vec2::new(rect.origin.x + 12.0, y).round(), 1.0);
+        }
+    }
+
+    fn paint_gpu(&self, canvas: &mut Canvas, size: Vec2, model: &Model, fonts: &Fonts, icons: &HashMap<String, Image>) {
+        let main = self.main(size, View::Gpu);
+        let segments = self.gpu_segments(size, model);
+        let Some(gpu) = model.shown_gpu() else {
+            let title = fonts.title.paint("GPU", self.ink);
+            canvas.stamp(&title, Vec2::new(main.origin.x + PAD, PAD).round(), 1.0);
+            let note = fonts.small.paint(crate::lang::t("No graphics card was found."), self.dim);
+            canvas.stamp(&note, Vec2::new(main.origin.x + PAD, PAD + logical(&title).y + 4.0).round(), 1.0);
+            return;
+        };
+        let room = segments.first().map_or(main.max().x - PAD, |(_, rect)| rect.origin.x - 12.0) - main.origin.x - PAD;
+        let title = fonts.title.paint(&crate::glance::fit(fonts.title, &gpu.name, room), self.ink);
+        canvas.stamp(&title, Vec2::new(main.origin.x + PAD, PAD).round(), 1.0);
+        let note = fonts.small.paint(&crate::glance::fit(fonts.small, &gpu.detail, room), self.dim);
+        canvas.stamp(&note, Vec2::new(main.origin.x + PAD, PAD + logical(&title).y + 4.0).round(), 1.0);
+        let chosen = model.gpus.iter().position(|held| std::ptr::eq(held, gpu)).unwrap_or(0);
+        for (index, rect) in segments {
+            let on = index == chosen;
+            canvas.round_rect(rect, 7.0, if on { self.accent } else { self.card }, 1.0);
+            let word = format!("GPU {}", index + 1);
+            let label = match on {
+                true => fonts.body.paint_weight(&word, [255, 255, 255], 600.0),
+                false => fonts.body.paint(&word, self.ink),
+            };
+            canvas.stamp(&label, (rect.center() - logical(&label) / 2.0).round(), 1.0);
+        }
+        for (gauge, rect) in gpu.gauges.iter().zip(self.gauge_rects(size, gpu.gauges.len())) {
+            let trace = gauge.trace.and_then(|_| model.traces.get(&trace_key(gpu, &gauge.head)));
+            self.paint_gauge(canvas, rect, gauge, trace, fonts);
+        }
+        let (users, facts) = self.gpu_cards(size, gpu.gauges.len());
+        self.paint_gpu_users(canvas, users, model, gpu, fonts, icons);
+        self.paint_gpu_facts(canvas, facts, gpu, fonts, model.scroll);
+    }
+
+    fn paint_gpu_users(&self, canvas: &mut Canvas, card: Rect, model: &Model, gpu: &Gpu, fonts: &Fonts, icons: &HashMap<String, Image>) {
+        canvas.round_rect(card, self.radius, self.card, 1.0);
+        let head = fonts.small.paint_weight(crate::lang::t("Using this GPU"), self.dim, 600.0);
+        canvas.stamp(&head, (card.origin + Vec2::new(14.0, 12.0)).round(), 1.0);
+        let right = card.max().x - 14.0;
+        let load_x = right - 78.0;
+        let rows = model.gpu_rows(gpu);
+        if rows.is_empty() {
+            let words = fonts.small.paint(crate::lang::t("No app uses this GPU right now."), self.dim);
+            canvas.stamp(&words, Vec2::new(card.origin.x + 14.0, card.origin.y + 40.0).round(), 1.0);
+            return;
+        }
+        for (word, x) in [("GPU", load_x), (crate::lang::t("Memory"), right)] {
+            let label = fonts.small.paint(word, self.dim);
+            canvas.stamp(&label, Vec2::new(x - logical(&label).x, card.origin.y + 12.0).round(), 1.0);
+        }
+        canvas.round_rect(Rect::new(Vec2::new(card.origin.x, card.origin.y + HEAD_H + 3.0), Vec2::new(card.size.x, 1.0)), 0.0, self.rule, 1.0);
+        let mut y = card.origin.y + HEAD_H + 8.0;
+        for row in rows {
+            if y + GPU_ROW > card.max().y - 6.0 {
+                break;
+            }
+            let mid = y + GPU_ROW / 2.0;
+            let spot = Rect::new(Vec2::new(card.origin.x + 14.0, mid - 11.0), Vec2::splat(22.0));
+            let stand_in;
+            let group = match row.group {
+                Some(group) => group,
+                None => {
+                    stand_in = Group {
+                        key: String::new(),
+                        name: row.name.clone(),
+                        detail: String::new(),
+                        icon: None,
+                        kind: Kind::Background,
+                        root: 0,
+                        argv: Vec::new(),
+                        members: Vec::new(),
+                        cpu: 0.0,
+                        mem_kb: 0,
+                        paused: false,
+                        protected: false,
+                        flatpak: false,
+                    };
+                    &stand_in
+                }
+            };
+            self.paint_icon(canvas, group, spot, fonts, icons, 1.0);
+            let memory = fonts.small.paint_even_digits(&row.mem_mb.map_or("—".to_string(), |mb| memory_words((mb * 1024.0) as u64)), self.ink);
+            canvas.stamp(&memory, Vec2::new(right - logical(&memory).x, mid - logical(&memory).y / 2.0).round(), 1.0);
+            let load = fonts.small.paint_even_digits(&row.load.map_or("—".to_string(), percent_words), crate::activity::tone(self.ink, row.load.unwrap_or(0.0)));
+            canvas.stamp(&load, Vec2::new(load_x - logical(&load).x, mid - logical(&load).y / 2.0).round(), 1.0);
+            let name_x = spot.max().x + 10.0;
+            let room = load_x - 56.0 - name_x;
+            let name = fonts.body.paint(&crate::glance::fit(fonts.body, &row.name, room), self.ink);
+            canvas.stamp(&name, Vec2::new(name_x, mid - logical(&name).y / 2.0).round(), 1.0);
+            let left = room - logical(&name).x - 10.0;
+            if !row.kind.is_empty() && fonts.small.width_of(&row.kind) <= left {
+                let kind = fonts.small.paint(&row.kind, self.dim);
+                canvas.stamp(&kind, Vec2::new(name_x + logical(&name).x + 10.0, mid - logical(&kind).y / 2.0 + 1.0).round(), 1.0);
+            }
+            y += GPU_ROW;
+        }
+    }
+
+    fn paint_gpu_facts(&self, canvas: &mut Canvas, card: Rect, gpu: &Gpu, fonts: &Fonts, scroll: f64) {
+        canvas.round_rect(card, self.radius, self.card, 1.0);
+        let head = fonts.small.paint_weight(crate::lang::t("Details"), self.dim, 600.0);
+        canvas.stamp(&head, (card.origin + Vec2::new(14.0, 12.0)).round(), 1.0);
+        canvas.round_rect(Rect::new(Vec2::new(card.origin.x, card.origin.y + HEAD_H + 3.0), Vec2::new(card.size.x, 1.0)), 0.0, self.rule, 1.0);
+        let grid = self.fact_grid(card, gpu.facts.len());
+        let skip = ((scroll / FACT_ROW).round().max(0.0) as usize).min(grid.whole.saturating_sub(grid.rows));
+        if skip + grid.rows < grid.whole {
+            let more = fonts.small.paint(crate::lang::t("Scroll for more"), self.dim);
+            canvas.stamp(&more, Vec2::new(card.max().x - 14.0 - logical(&more).x, card.origin.y + 12.0).round(), 1.0);
+        }
+        for (at, (label, value)) in gpu.facts.iter().enumerate() {
+            let (column, row) = (at / grid.whole, at % grid.whole);
+            if column >= grid.columns || row < skip || row >= skip + grid.rows {
+                continue;
+            }
+            let x = grid.left + column as f64 * (grid.width + grid.gap);
+            let y = grid.top + (row - skip) as f64 * FACT_ROW;
+            let left = fonts.small.paint(label, self.dim);
+            canvas.stamp(&left, Vec2::new(x, y).round(), 1.0);
+            let shown = fonts.small.paint_even_digits(&crate::glance::fit(fonts.small, value, grid.width - logical(&left).x - 12.0), self.ink);
+            canvas.stamp(&shown, Vec2::new(x + grid.width - logical(&shown).x, y).round(), 1.0);
+        }
     }
 
     fn visible_body(&self, size: Vec2, view: View) -> Rect {
@@ -1233,6 +1599,7 @@ pub enum Hit {
     Reopen,
     Measure(Measure),
     Chart(usize),
+    Gpu(usize),
 }
 
 pub fn big_key(name: &str) -> String {
@@ -1417,6 +1784,16 @@ fn view_glyph(canvas: &mut Canvas, view: View, spot: Rect) {
             canvas.line(mid, mid + Vec2::new(0.0, -4.5), 1.6, white, 1.0);
             canvas.line(mid, mid + Vec2::new(3.2, 1.6), 1.6, white, 1.0);
         }
+        View::Gpu => {
+            canvas.ring(Rect::from_center(mid, Vec2::splat(9.0)), 2.0, 1.6, white, 1.0);
+            canvas.round_rect(Rect::from_center(mid, Vec2::splat(3.0)), 0.8, white, 1.0);
+            for side in [-1.0, 1.0] {
+                for step in [-2.2, 2.2] {
+                    canvas.line(mid + Vec2::new(side * 4.8, step), mid + Vec2::new(side * 7.0, step), 1.4, white, 1.0);
+                    canvas.line(mid + Vec2::new(step, side * 4.8), mid + Vec2::new(step, side * 7.0), 1.4, white, 1.0);
+                }
+            }
+        }
     }
 }
 
@@ -1512,10 +1889,11 @@ mod tests {
         let font = crate::text::Font::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts/WorkSans.ttf"), 13.0).unwrap();
         let fonts = Fonts { body: &font, small: &font, title: &font };
         let size = Vec2::new(1000.0, 700.0);
-        let here = View::ALL.iter().position(|view| *view == model.view).unwrap();
-        let there = (here + 1) % View::ALL.len();
-        assert_eq!(look.lit_target(size, &model, &fonts, look.item_rect(here).center()), None);
-        assert_eq!(look.lit_target(size, &model, &fonts, look.item_rect(there).center()), Some(look.item_rect(there)));
+        let views = model.views();
+        let here = views.iter().position(|view| *view == model.view).unwrap();
+        let there = (here + 1) % views.len();
+        assert_eq!(look.lit_target(size, &model, &fonts, look.item_rect(&views, here).center()), None);
+        assert_eq!(look.lit_target(size, &model, &fonts, look.item_rect(&views, there).center()), Some(look.item_rect(&views, there)));
         let body = look.body_rect(size, model.view);
         let (top, tall, _) = look.rows(&model)[0];
         let point = Vec2::new(body.center().x, body.origin.y + top + tall / 2.0);

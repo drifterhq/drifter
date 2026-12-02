@@ -1,4 +1,5 @@
 pub mod glance;
+pub mod gpu;
 pub mod hour;
 pub mod look;
 

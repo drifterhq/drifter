@@ -5205,3 +5205,210 @@ How many lines tall a new window opens
 
 Open windows keep their size. Drag a window's edge to change it.
 = Las ventanas abiertas mantienen su tamaño. Arrastra el borde de una ventana para cambiarlo.
+
+Scroll for more
+= Desplaza para ver más
+
+No graphics card was found.
+= No se encontró ninguna tarjeta gráfica.
+
+Using this GPU
+= Usan esta GPU
+
+No app uses this GPU right now.
+= Ninguna app usa esta GPU ahora.
+
+{} of {} {}
+= {} de {} {}
+
+up to {} {}
+= hasta {} {}
+
+Load
+= Carga
+
+Video memory
+= Memoria de video
+
+of {}
+= de {}
+
+limit {}°C
+= límite {}°C
+
+limit {} W
+= límite {} W
+
+Fan
+= Ventilador
+
+Core clock
+= Reloj del núcleo
+
+Memory clock
+= Reloj de memoria
+
+of {} MHz
+= de {} MHz
+
+encode {} · decode {}
+= codificar {} · decodificar {}
+
+Performance state
+= Estado de rendimiento
+
+Shader clock
+= Reloj de shaders
+
+Video clock
+= Reloj de video
+
+Clocks held back by
+= Relojes frenados por
+
+Idle
+= Inactiva
+
+App clock setting
+= Ajuste de reloj de una app
+
+Power limit
+= Límite de potencia
+
+Hardware slowdown
+= Freno del hardware
+
+Heat (hardware)
+= Calor (hardware)
+
+Power brake
+= Freno de potencia
+
+Heat
+= Calor
+
+Sync boost
+= Impulso de sincronía
+
+Board limit
+= Límite de la tarjeta
+
+Reliability
+= Fiabilidad
+
+Memory reserved
+= Memoria reservada
+
+Memory free
+= Memoria libre
+
+Memory total
+= Memoria total
+
+Memory controller
+= Controlador de memoria
+
+Power limit range
+= Rango del límite de potencia
+
+{} to {} W
+= {} a {} W
+
+Default power limit
+= Límite de potencia de fábrica
+
+Heat limit
+= Límite de calor
+
+Memory temperature
+= Temperatura de la memoria
+
+Encoder
+= Codificador
+
+{} · {} sessions
+= {} · {} sesiones
+
+Decoder
+= Decodificador
+
+JPEG decoder
+= Decodificador JPEG
+
+Optical flow
+= Flujo óptico
+
+PCIe link
+= Enlace PCIe
+
+{}, up to {}
+= {}, hasta {}
+
+PCI address
+= Dirección PCI
+
+Device ID
+= ID del dispositivo
+
+Screen
+= Pantalla
+
+In use
+= En uso
+
+Attached, not in use
+= Conectada, sin uso
+
+None attached
+= Ninguna conectada
+
+Video BIOS
+= BIOS de video
+
+Compute mode
+= Modo de cómputo
+
+Persistence mode
+= Modo de persistencia
+
+GSP firmware
+= Firmware GSP
+
+Serial
+= Número de serie
+
+Driver {}
+= Controlador {}
+
+Compute
+= Cómputo
+
+Compute and graphics
+= Cómputo y gráficos
+
+{} graphics
+= Gráficos {}
+
+Card maker
+= Fabricante de la tarjeta
+
+{} to {} MHz
+= {} a {} MHz
+
+Clock range in use
+= Rango de reloj en uso
+
+Hardware clock range
+= Rango de reloj del hardware
+
+Boost clock
+= Reloj de impulso
+
+Performance level
+= Nivel de rendimiento
+
+Shared memory
+= Memoria compartida
+
+Voltage
+= Voltaje

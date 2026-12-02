@@ -10,6 +10,13 @@ Version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Activity: a GPU view shows each graphics card in the computer. It shows
+  the load, video memory, temperature, power, fan and clock speeds, the apps
+  that use the card, and a list of details such as clock limits, power
+  limits, the PCIe link and the driver. A GPU tile sits beside CPU and Memory;
+  click it to open the view. NVIDIA cards are read with nvidia-smi. AMD and
+  Intel cards are read from the kernel. The view shows only when the computer
+  has a graphics card.
 - Settings > Terminal > Window: Columns and Rows set the size a new terminal
   window opens at. The default is 100 by 30.
 - Clipboard tools: data-control (wlr and ext) lets clipboard managers such as
