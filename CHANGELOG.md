@@ -14,9 +14,18 @@ Version numbers follow [Semantic Versioning](https://semver.org/).
   the load, video memory, temperature, power, fan and clock speeds, the apps
   that use the card, and a list of details such as clock limits, power
   limits, the PCIe link and the driver. A GPU tile sits beside CPU and Memory;
-  click it to open the view. NVIDIA cards are read with nvidia-smi. AMD and
-  Intel cards are read from the kernel. The view shows only when the computer
-  has a graphics card.
+  click it to open the view. The view shows only when the computer has a
+  graphics card.
+- Activity: the GPU view works with all common graphics drivers. NVIDIA cards
+  are read with nvidia-smi. AMD (amdgpu and the old radeon driver), Intel
+  (i915 and xe), Raspberry Pi, Arm Mali, Qualcomm Adreno and other cards are
+  read from the kernel. Each card shows what its driver gives: an AMD card
+  shows video memory, power, fan, hot spot and memory temperature; an Intel
+  card shows clock limits and what holds the clocks back; a Raspberry Pi shows
+  load, memory and chip temperature. Apps that use the card show with their
+  GPU load and memory on drivers that report them. A computer with two cards
+  shows both. A card that sleeps to save power shows as Asleep, and Activity
+  does not wake it.
 - Settings > Terminal > Window: Columns and Rows set the size a new terminal
   window opens at. The default is 100 by 30.
 - Clipboard tools: data-control (wlr and ext) lets clipboard managers such as

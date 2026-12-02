@@ -5409,3 +5409,45 @@ Shared memory
 
 Voltage
 = Spannung
+
+Asleep
+= Im Ruhezustand
+
+Board
+= Platine
+
+Clock governor
+= Taktregler
+
+Current limit
+= Stromgrenze
+
+Efficient clock
+= Effizienter Takt
+
+Graphics card
+= Grafikkarte
+
+Hot spot
+= Heißeste Stelle
+
+Memory maker
+= Speicherhersteller
+
+Power profile
+= Energieprofil
+
+Power state
+= Energiezustand
+
+This driver does not tell which apps use the GPU.
+= Dieser Treiber meldet nicht, welche Apps die GPU nutzen.
+
+Video engine
+= Videoeinheit
+
+decode and encode
+= Dekodieren und Kodieren
+
+from system memory
+= aus dem Systemspeicher

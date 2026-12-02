@@ -825,10 +825,12 @@ impl Look {
         if let Some(gpu) = gpu {
             let tile = tiles.remove(2);
             let head = crate::glance::fit(fonts.small, &format!("GPU · {}", gpu.short()), tile.size.x - 24.0);
-            let big = match (gpu.load, gpu.memory) {
-                (Some(load), _) => percent_words(load),
-                (None, Some((used, _))) => memory_words((used * 1024.0) as u64),
-                (None, None) => "—".to_string(),
+            let big = match (gpu.load, gpu.memory, gpu.gauges.first()) {
+                (Some(load), _, _) => percent_words(load),
+                (None, Some((used, _)), _) => memory_words((used * 1024.0) as u64),
+                (None, None, Some(gauge)) => format!("{} {}", gauge.big, gauge.unit).trim().to_string(),
+                (None, None, None) if gpu.asleep => crate::lang::t("Asleep").to_string(),
+                (None, None, None) => "—".to_string(),
             };
             let below = self.tile_frame(canvas, tile, fonts, &head, &big, "");
             match (model.load_trace(gpu), gpu.memory) {
@@ -992,7 +994,11 @@ impl Look {
         let load_x = right - 78.0;
         let rows = model.gpu_rows(gpu);
         if rows.is_empty() {
-            let words = fonts.small.paint(crate::lang::t("No app uses this GPU right now."), self.dim);
+            let words = match gpu.apps_known {
+                true => crate::lang::t("No app uses this GPU right now."),
+                false => crate::lang::t("This driver does not tell which apps use the GPU."),
+            };
+            let words = fonts.small.paint(&crate::glance::fit(fonts.small, words, card.size.x - 28.0), self.dim);
             canvas.stamp(&words, Vec2::new(card.origin.x + 14.0, card.origin.y + 40.0).round(), 1.0);
             return;
         }
