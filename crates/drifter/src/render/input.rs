@@ -808,7 +808,25 @@ impl State {
         let time = event.time_msec();
         let code = event.key_code().raw();
         let pressed = event.state() == KeyState::Pressed;
+        self.taken.retain(|held| *held != code);
         self.key_in(code, pressed, time);
+    }
+
+    pub(super) fn key_event(&mut self, event: &impl KeyboardKeyEvent<LibinputInputBackend>) {
+        let code = event.key_code().raw();
+        let pressed = event.state() == KeyState::Pressed;
+        if !pressed && self.taken.contains(&code) {
+            self.read_key(event);
+            return;
+        }
+        if self.holds.holds(code) && !self.shortcuts_inhibited() {
+            self.modifier = pressed;
+            if self.modifier {
+                self.corner_since = None;
+            }
+            self.welcome_held(self.modifier);
+        }
+        self.tell_keyboard(event);
     }
 
     pub(super) fn key_in(&mut self, code: u32, pressed: bool, time: u32) {
@@ -1105,9 +1123,12 @@ impl State {
             && !self.pairing_open()
             && let InputEvent::Keyboard { event } = &event
         {
-            if event.state() == KeyState::Pressed {
-                let key = self.read_key(event);
-                self.share_key(key);
+            match event.state() {
+                KeyState::Pressed => {
+                    let key = self.read_key(event);
+                    self.share_key(key);
+                }
+                KeyState::Released => self.key_event(event),
             }
             return;
         }
@@ -1115,9 +1136,12 @@ impl State {
             && self.pairing_open()
             && let InputEvent::Keyboard { event } = &event
         {
-            if event.state() == KeyState::Pressed {
-                let key = self.read_key(event);
-                self.pair_key(key);
+            match event.state() {
+                KeyState::Pressed => {
+                    let key = self.read_key(event);
+                    self.pair_key(key);
+                }
+                KeyState::Released => self.key_event(event),
             }
             return;
         }
@@ -1125,9 +1149,12 @@ impl State {
             && self.prompts.is_empty()
             && let InputEvent::Keyboard { event } = &event
         {
-            if event.state() == KeyState::Pressed {
-                let key = self.read_key(event);
-                self.popover_key(key);
+            match event.state() {
+                KeyState::Pressed => {
+                    let key = self.read_key(event);
+                    self.popover_key(key);
+                }
+                KeyState::Released => self.key_event(event),
             }
             return;
         }
@@ -1135,9 +1162,12 @@ impl State {
             && (self.desk_menu.is_some() || self.alert.is_some())
             && let InputEvent::Keyboard { event } = &event
         {
-            if event.state() == KeyState::Pressed {
-                let key = self.read_key(event);
-                self.desk_menu_key(key);
+            match event.state() {
+                KeyState::Pressed => {
+                    let key = self.read_key(event);
+                    self.desk_menu_key(key);
+                }
+                KeyState::Released => self.key_event(event),
             }
             return;
         }
@@ -1155,24 +1185,28 @@ impl State {
             && let InputEvent::Keyboard { event } = &event
             && matches!(event.key_code().raw(), KEY_UP | KEY_LEFT | KEY_RIGHT | KEY_DOWN)
         {
-            let key = self.read_key(event);
-            if event.state() == KeyState::Pressed {
-                let way = match key {
-                    LockKey::Left | LockKey::Down => -1.0,
-                    _ => 1.0,
-                };
-                let shift = self.wayland.keyboard.modifier_state().shift;
-                self.nudge_panels(if shift { way * 10.0 } else { way });
+            if event.state() != KeyState::Pressed {
+                self.key_event(event);
+                return;
             }
+            let way = match self.read_key(event) {
+                LockKey::Left | LockKey::Down => -1.0,
+                _ => 1.0,
+            };
+            let shift = self.wayland.keyboard.modifier_state().shift;
+            self.nudge_panels(if shift { way * 10.0 } else { way });
             return;
         }
         if self.lock.is_none()
             && self.launchpad.is_some()
             && let InputEvent::Keyboard { event } = &event
         {
-            if event.state() == KeyState::Pressed {
-                let key = self.read_key(event);
-                self.launchpad_key(key);
+            match event.state() {
+                KeyState::Pressed => {
+                    let key = self.read_key(event);
+                    self.launchpad_key(key);
+                }
+                KeyState::Released => self.key_event(event),
             }
             return;
         }
@@ -1190,9 +1224,12 @@ impl State {
             && self.search.is_some()
             && let InputEvent::Keyboard { event } = &event
         {
-            if event.state() == KeyState::Pressed {
-                let key = self.read_key(event);
-                self.search_key(key);
+            match event.state() {
+                KeyState::Pressed => {
+                    let key = self.read_key(event);
+                    self.search_key(key);
+                }
+                KeyState::Released => self.key_event(event),
             }
             return;
         }
@@ -1365,17 +1402,7 @@ impl State {
                 }
                 self.fingers = 0;
             }
-            InputEvent::Keyboard { event } => {
-                let code = event.key_code().raw();
-                if self.holds.holds(code) && !self.shortcuts_inhibited() {
-                    self.modifier = event.state() == KeyState::Pressed;
-                    if self.modifier {
-                        self.corner_since = None;
-                    }
-                    self.welcome_held(self.modifier);
-                }
-                self.tell_keyboard(&event);
-            }
+            InputEvent::Keyboard { event } => self.key_event(&event),
             _ => {}
         }
     }

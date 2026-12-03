@@ -131,6 +131,10 @@ Version numbers follow [Semantic Versioning](https://semver.org/).
   Before, the wallpaper stopped while the ripple ran and then jumped ahead.
 - Right-click ripple: with two or more screens, the ripple now shows only on
   the screen you clicked.
+- A key that you release while a menu, Spotlight, Launchpad or the control
+  center is open is now released for the desktop too. Before, a modifier key
+  stayed held. For example, Ctrl stayed held after the power menu shortcut.
+  Then Esc opened the power menu again and L locked the screen.
 
 ## [0.1.0] - 2026-11-04
 

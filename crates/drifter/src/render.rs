@@ -513,6 +513,7 @@ pub struct State {
     )>,
     switch_mods: drifter_core::shortcut::Mods,
     swallowed: Vec<u32>,
+    taken: Vec<u32>,
     appearance: drifter_core::Appearance,
     style: drifter_core::Style,
     gtk_layout: String,

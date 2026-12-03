@@ -439,6 +439,7 @@ pub fn open(
         shortcuts: Vec::new(),
         switch_mods: drifter_core::shortcut::Mods::default(),
         swallowed: Vec::new(),
+        taken: Vec::new(),
         appearance: config.appearance.clone(),
         style,
         gtk_layout: config.window.gtk_layout(),

@@ -566,10 +566,11 @@ impl State {
             InputEvent::Keyboard { event } => event,
             _ => return,
         };
-        let key = self.read_key(&event);
         if event.state() != KeyState::Pressed {
+            self.key_event(&event);
             return;
         }
+        let key = self.read_key(&event);
         if let LockKey::Vt(vt) = key {
             self.change_vt(vt);
             return;
@@ -666,6 +667,11 @@ impl State {
         use smithay::input::keyboard::{FilterResult, keysyms};
         use smithay::utils::SERIAL_COUNTER;
 
+        let code = event.key_code().raw();
+        self.taken.retain(|held| *held != code);
+        if event.state() == KeyState::Pressed {
+            self.taken.push(code);
+        }
         let keyboard = self.wayland.keyboard.clone();
         let read = keyboard.input::<LockKey, _>(
             self,
