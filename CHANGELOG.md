@@ -135,6 +135,10 @@ Version numbers follow [Semantic Versioning](https://semver.org/).
   center is open is now released for the desktop too. Before, a modifier key
   stayed held. For example, Ctrl stayed held after the power menu shortcut.
   Then Esc opened the power menu again and L locked the screen.
+- A window with square corners no longer shows a bare strip between its
+  bottom edge and its shadow. Before, the shadow of such a window started 10
+  pixels below it, for example under the Firefox picture-in-picture window.
+  Menus and panels with square or slightly round corners are fixed too.
 
 ## [0.1.0] - 2026-11-04
 

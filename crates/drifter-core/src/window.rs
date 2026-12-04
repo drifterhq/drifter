@@ -776,10 +776,17 @@ pub fn shadow_slices(frame: Rect, corner: f64, blur: f64, zoom: f64, drop: f64) 
     let mut out = Vec::new();
     for (row, (sy, sh, dy, dh)) in rows.iter().enumerate() {
         for (col, (sx, sw, dx, dw)) in cols.iter().enumerate() {
-            if row == 1 && col == 1 {
+            if *dw <= 0.0 || *dh <= 0.0 {
                 continue;
             }
-            if *dw <= 0.0 || *dh <= 0.0 {
+            if row == 1 && col == 1 {
+                let below = (dy + dh - frame.max().y).min(*dh);
+                if below > 0.0 {
+                    out.push((
+                        Rect::new(Vec2::new(*sx, *sy), Vec2::new(*sw, *sh)),
+                        Rect::new(Vec2::new(*dx, dy + dh - below), Vec2::new(*dw, below)),
+                    ));
+                }
                 continue;
             }
             out.push((
@@ -863,6 +870,25 @@ mod tests {
         assert_eq!(app_corners(area, gtk), Some([cut, cut, 0.0, 0.0]), "round top, square bottom");
         assert_eq!(app_corners(area, |p| area.contains(p)), Some([0.0; 4]), "a fully opaque app is square");
         assert_eq!(app_corners(area, |_| false), None, "no opaque part says nothing");
+    }
+
+    #[test]
+    fn a_dropped_shadow_leaves_no_gap_under_a_square_window() {
+        let frame = Rect::new(Vec2::new(100.0, 100.0), Vec2::new(400.0, 300.0));
+        let corner = |radius: f64| f64::from(shadow_patch(radius, SHADOW_BLUR).width - 1) / 2.0;
+        let square = shadow_slices(frame, corner(0.0), SHADOW_BLUR, 1.0, 10.0);
+        let under = Vec2::new(frame.center().x, frame.max().y + 5.0);
+        assert!(square.iter().any(|(_, d)| d.contains(under)), "the strip under the window is shaded");
+        assert!(square.iter().all(|(_, d)| !d.contains(frame.center())), "nothing is drawn behind the window");
+        let strip = square.iter().find(|(_, d)| d.contains(under)).map(|(_, d)| *d);
+        assert_eq!(strip.map(|d| (d.origin.y, d.size.y)), Some((frame.max().y, 10.0)), "the strip fills the drop and no more");
+        let slight = shadow_slices(frame, corner(4.0), SHADOW_BLUR, 1.0, 10.0);
+        assert!(slight.iter().any(|(_, d)| d.contains(under)), "a slightly round window is shaded too");
+        let round = shadow_slices(frame, corner(10.0), SHADOW_BLUR, 1.0, 10.0);
+        assert_eq!(round.len(), 8, "a window as round as the drop hides the whole middle");
+        let zoomed = shadow_slices(frame, corner(0.0), SHADOW_BLUR, 0.5, 10.0);
+        let low = Vec2::new(frame.center().x, frame.max().y + 2.5);
+        assert!(zoomed.iter().any(|(_, d)| d.contains(low)), "the strip follows the zoom");
     }
 
     #[test]
