@@ -55,14 +55,22 @@ impl State {
         {
             return;
         }
+        let rings = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let painted = rings.clone();
         self.paint_in_lane(
             "map",
             |state| Some(&mut state.map_lane),
             |state| state.paint_map(),
-            move || Some(look.paint(size)),
+            move || {
+                *painted.lock().ok()? = Some((look.window_ring(), look.view_ring()));
+                Some(look.paint(size))
+            },
             move |state, card| {
+                let Some((window, view)) = rings.lock().ok().and_then(|mut held| held.take()) else {
+                    return;
+                };
                 let mut ring = |image: drifter_core::Image| upload(&mut state.renderer, Some(&image), "map ring").ok().flatten();
-                let (Some(window), Some(view)) = (ring(look.window_ring()), ring(look.view_ring())) else {
+                let (Some(window), Some(view)) = (ring(window), ring(view)) else {
                     return;
                 };
                 state.map_art = Some(MapArt {

@@ -1039,12 +1039,14 @@ fn a_push_at_the_edge_shows_the_map_until_two_seconds_after_the_key_is_let_go() 
     let state = &mut run.screen.state;
     assert!(state.map_layers().is_none(), "no map before a move");
     state.modifier = true;
-    for _ in 0..40 {
+    for _ in 0..400 {
         let to = state.pointer - Vec2::splat(40.0);
         state.pointer_to(to);
     }
     assert!(state.map_until.is_some(), "a push with the key held asks for the map");
-    pump(&mut run.screen, |state| state.map_art.is_some() && !state.fades_busy());
+    pump(&mut run.screen, |state| state.map_art.is_some());
+    run.screen.state.watch_panes(Instant::now());
+    pump(&mut run.screen, |state| !state.fades_busy());
     let state = &mut run.screen.state;
     let accent = state.look.accent;
     let layout = drifter_core::map::Look::themed(&state.palette, accent).layout(state.screen, state.world);
