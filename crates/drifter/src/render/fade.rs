@@ -7,6 +7,8 @@ pub(super) const ROUND_PATCH: f64 = 12.0;
 const FADE_IN: f64 = 0.16;
 const FADE_OUT: f64 = 0.12;
 const ALERT_IN: f64 = 0.22;
+const MAP_IN: f64 = 0.22;
+const MAP_OUT: f64 = 0.45;
 const ALERT_FROM_SCALE: f64 = 0.90;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -22,6 +24,7 @@ pub(super) enum Pane {
     Glance,
     GlanceCard,
     Hud,
+    Map,
     Card(u32),
     Switch,
     Alert,
@@ -33,7 +36,7 @@ pub(super) enum Pane {
 }
 
 impl Pane {
-    const FIXED: [Pane; 17] = [
+    const FIXED: [Pane; 18] = [
         Pane::Menu,
         Pane::DeskMenu,
         Pane::Tip,
@@ -45,6 +48,7 @@ impl Pane {
         Pane::Glance,
         Pane::GlanceCard,
         Pane::Hud,
+        Pane::Map,
         Pane::Switch,
         Pane::Alert,
         Pane::Prompt,
@@ -59,6 +63,20 @@ impl Pane {
 
     fn drops(self) -> bool {
         matches!(self, Pane::Control | Pane::Notes | Pane::Charges | Pane::Glance)
+    }
+
+    fn fade_in(self) -> f64 {
+        match self {
+            Pane::Map => MAP_IN,
+            _ => FADE_IN,
+        }
+    }
+
+    fn fade_out(self) -> f64 {
+        match self {
+            Pane::Map => MAP_OUT,
+            _ => FADE_OUT,
+        }
     }
 }
 
@@ -166,6 +184,7 @@ impl State {
             Pane::Glance => self.glance_panel.as_ref().and_then(|panel| one(panel.art.as_ref()?, panel.rect, Shadow::Menu(drifter_core::glance::RADIUS))),
             Pane::GlanceCard => self.glance_card.as_ref().and_then(|(art, rect)| one(art, *rect, Shadow::Modal(drifter_core::glance::RADIUS))),
             Pane::Hud => self.hud_layers(),
+            Pane::Map => self.map_layers(),
             Pane::Card(id) => {
                 let (card, rect) = self.cards.iter().zip(self.card_shown()).find(|(card, _)| card.note.id == id)?;
                 one(&card.art, rect, Shadow::Menu(drifter_core::notify::Look::themed(&self.palette).radius))
@@ -313,7 +332,7 @@ impl State {
                     });
                     if fader.gone.take().is_some() {
                         let shown = f64::from(look.unwrap_or(0.0));
-                        fader.born = now - Duration::from_secs_f64(shown * FADE_IN / pace.max(0.01));
+                        fader.born = now - Duration::from_secs_f64(shown * pane.fade_in() / pace.max(0.01));
                     }
                     fader.last = layers;
                     fader.frame = frame;
@@ -336,9 +355,9 @@ impl State {
                 fader.gone = Some(now);
             }
         }
-        self.fades.panes.retain(|_, fader| match fader.gone {
+        self.fades.panes.retain(|pane, fader| match fader.gone {
             None => true,
-            Some(gone) => pace > 0.0 && now.duration_since(gone).as_secs_f64() < FADE_OUT / pace,
+            Some(gone) => pace > 0.0 && now.duration_since(gone).as_secs_f64() < pane.fade_out() / pace,
         });
     }
 
@@ -348,7 +367,7 @@ impl State {
             return (1.0, 1.0);
         }
         let (alpha, scale) = match fader.gone {
-            Some(gone) => vanish(now.duration_since(gone).as_secs_f64() / (FADE_OUT / pace), self.window_still),
+            Some(gone) => vanish(now.duration_since(gone).as_secs_f64() / (pane.fade_out() / pace), self.window_still),
             None if pane.grows_itself() || pane == Pane::Pill => (1.0, 1.0),
             None if pane.drops() => {
                 let t = (now.duration_since(fader.born).as_secs_f64() / (drifter_core::menu::GROW / pace)).clamp(0.0, 1.0);
@@ -379,7 +398,7 @@ impl State {
                 };
                 (drifter_core::motion::smooth(t), scale)
             }
-            None => appear(now.duration_since(fader.born).as_secs_f64() / (FADE_IN / pace), self.window_still),
+            None => appear(now.duration_since(fader.born).as_secs_f64() / (pane.fade_in() / pace), self.window_still),
         };
         (alpha as f32, scale)
     }

@@ -618,19 +618,11 @@ fn output(program: &str, args: &[&str]) -> Option<String> {
 }
 
 fn playing_apps() -> Vec<Choice> {
-    let Some(list) = std::process::Command::new("pactl")
-        .env("LC_ALL", "C")
-        .args(["list", "sink-inputs"])
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()
-        .filter(|out| out.status.success())
-        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
-    else {
+    let Some(list) = output("pw-dump", &[]) else {
         return Vec::new();
     };
     let mut found: Vec<Choice> = Vec::new();
-    for stream in drifter_core::spatial::read_streams(&list) {
+    for stream in drifter_core::spatial::read_graph(&list).streams {
         let code = match stream.binary.is_empty() {
             true => stream.name.clone(),
             false => stream.binary.clone(),

@@ -17,7 +17,7 @@ sudo dnf install -y --skip-unavailable \
 
 sudo dnf install -y --skip-unavailable \
     xorg-x11-server-Xwayland foot grim slurp wf-recorder \
-    pipewire wireplumber xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk wlr-randr kanshi \
+    pipewire pipewire-utils wireplumber xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk wlr-randr kanshi \
     NetworkManager-wifi bluez bluez-obexd udisks2 iw accountsservice openssl \
     libnotify pulseaudio-utils gnome-keyring gnome-keyring-pam PackageKit gcr cups cups-pk-helper
 

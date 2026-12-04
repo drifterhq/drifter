@@ -28,6 +28,7 @@ mod heads;
 mod launchpad;
 mod lease;
 mod lit;
+mod map;
 mod shoot;
 mod spatial;
 mod thumbs;
@@ -693,6 +694,7 @@ pub struct State {
     notes_lane: worker::Lane,
     hud_lane: worker::Lane,
     hud_want: Option<drifter_core::hud::Reading>,
+    map_lane: worker::Lane,
     prompt_lane: worker::Lane,
     haze_lane: worker::Lane,
     icon_jobs: worker::Icons,
@@ -782,6 +784,9 @@ pub struct State {
     cards: Vec<Card>,
     hud: Option<Hud>,
     hud_pill: Option<TextureBuffer<Tex>>,
+    map_until: Option<Instant>,
+    map_art: Option<map::MapArt>,
+    map_drag: Option<Vec2>,
     drawers: [Drawer; 2],
     tunables: Tunables,
     overview_hold: Option<OverviewHold>,
@@ -895,6 +900,9 @@ impl State {
         if let Some(hud) = self.hud.as_ref() {
             return Some(hud.until.saturating_duration_since(Instant::now()).max(TICK));
         }
+        if let Some(until) = self.map_until {
+            return Some(until.saturating_duration_since(Instant::now()).max(TICK));
+        }
         if self.thumbs_waiting() {
             return Some(Duration::from_millis(200));
         }
@@ -985,6 +993,7 @@ impl State {
             self.pane_elements(fade::Pane::Prompt, &mut elements);
             self.pane_elements(fade::Pane::Pill, &mut elements);
             self.pane_elements(fade::Pane::Hud, &mut elements);
+            self.pane_elements(fade::Pane::Map, &mut elements);
             self.card_elements(&mut elements);
             self.switch_elements(&mut elements);
         }
@@ -1283,6 +1292,7 @@ impl State {
         if self.hud.as_ref().is_some_and(|hud| now >= hud.until) {
             self.hud = None;
         }
+        self.tend_map(now);
         self.watch_panes(now);
         self.expire_cards(now);
         self.settle_welcome();

@@ -83,6 +83,7 @@ pub fn parse_status(text: &str) -> (Vec<Device>, Vec<Device>) {
             continue;
         }
         match (list, device(line)) {
+            (Some(true), Some(found)) if found.name == crate::spatial::BUS_LABEL => {}
             (Some(true), Some(found)) => outputs.push(found),
             (Some(false), Some(found)) => inputs.push(found),
             _ => {}
@@ -317,6 +318,15 @@ Video
         assert_eq!(outputs[1].id, 51);
         assert_eq!(inputs.len(), 1);
         assert!(inputs[0].default);
+    }
+
+    #[test]
+    fn a_pan_stage_is_not_an_output_to_pick() {
+        let line = " │      46. Built-in Audio Analog Stereo        [vol: 0.40]\n";
+        let stage = format!(" │      93. {}                         [vol: 1.00]\n", crate::spatial::BUS_LABEL);
+        let (outputs, _) = parse_status(&STATUS.replace(line, &format!("{line}{stage}")));
+        assert_eq!(outputs.len(), 2);
+        assert!(outputs.iter().all(|output| output.id != 93));
     }
 
     #[test]

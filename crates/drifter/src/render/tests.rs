@@ -1034,6 +1034,44 @@ fn a_closed_panel_fades_out_then_leaves_no_trace() {
 }
 
 #[test]
+fn a_push_at_the_edge_shows_the_map_until_two_seconds_after_the_key_is_let_go() {
+    let mut run = start("map-card", &Config::default(), Some(pattern(1600, 1200)));
+    let state = &mut run.screen.state;
+    assert!(state.map_layers().is_none(), "no map before a move");
+    state.modifier = true;
+    for _ in 0..40 {
+        let to = state.pointer - Vec2::splat(40.0);
+        state.pointer_to(to);
+    }
+    assert!(state.map_until.is_some(), "a push with the key held asks for the map");
+    pump(&mut run.screen, |state| state.map_art.is_some() && !state.fades_busy());
+    let state = &mut run.screen.state;
+    let accent = state.look.accent;
+    let layout = drifter_core::map::Look::themed(&state.palette, accent).layout(state.screen, state.world);
+    let (layers, card) = state.map_layers().expect("the map is up");
+    assert_eq!(card, layout.card, "the card is in the middle of the screen");
+    assert_eq!(layers.len(), 9, "the view outline and the card");
+    let view = layout.place(state.camera.visible_rect(state.screen)).expect("the view is on the card");
+    assert_eq!(view.origin, layout.area.origin, "the view sits at the corner the push reached");
+    let shown = run.shot("map-shown");
+    let edge = pixel(&shown, (view.origin.x + view.size.x / 2.0) as u32, view.origin.y as u32);
+    assert!(
+        alike(edge, [accent[0], accent[1], accent[2], 255]),
+        "the view outline is the accent color, not {edge:?}"
+    );
+
+    let state = &mut run.screen.state;
+    let start = Instant::now();
+    state.tend_map(start + Duration::from_secs(10));
+    assert!(state.map_until.is_some(), "the map stays while the key is held");
+    state.modifier = false;
+    state.tend_map(start + Duration::from_secs(11));
+    assert!(state.map_layers().is_some(), "the map stays for two seconds after the key is let go");
+    state.tend_map(start + Duration::from_secs(13));
+    assert!(state.map_layers().is_none(), "the map leaves two seconds after the key is let go");
+}
+
+#[test]
 fn a_window_grab_at_the_edge_does_not_open_a_bar() {
     let mut run = start("grab-edge", &Config::default(), None);
     let bottom = Edge::Bottom.index();

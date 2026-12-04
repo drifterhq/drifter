@@ -146,6 +146,7 @@ impl State {
             window.content.origin = moved.origin;
             window.touched = true;
         }
+        self.touch_map();
         self.kick_now();
         true
     }

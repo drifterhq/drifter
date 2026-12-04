@@ -9,12 +9,7 @@ impl State {
         }
         if !self.sound.spatial {
             if let Some(spatial) = self.spatial.as_mut() {
-                spatial.tell(Scene {
-                    on: false,
-                    mix: 0.0,
-                    ignore: Vec::new(),
-                    seats: Vec::new(),
-                });
+                spatial.tell(Scene::off());
             }
             return;
         }

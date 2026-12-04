@@ -42,6 +42,7 @@ impl State {
                 self.camera = camera;
                 self.flight = None;
                 self.welcome_did(drifter_core::welcome::Lesson::Glide);
+                self.touch_map();
             }
             self.pointer = inside;
             self.dwell = None;
@@ -580,6 +581,7 @@ impl State {
                     window.touched = true;
                     frame = Some(window.content);
                 }
+                self.drag_map();
                 let zone = match self.modifier {
                     true => None,
                     false => {
@@ -635,6 +637,7 @@ impl State {
             }
             self.zone = None;
             self.grab = Grab::None;
+            self.map_drag = None;
             self.send_resize();
             self.held = None;
             if let Some(at) = self.eaten.iter().position(|eaten| *eaten == code) {
@@ -1394,6 +1397,7 @@ impl State {
                 if moved.length() > 0.0 {
                     self.welcome_device(true);
                     self.welcome_did(drifter_core::welcome::Lesson::Glide);
+                    self.touch_map();
                 }
             }
             InputEvent::GestureSwipeEnd { .. } => {

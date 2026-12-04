@@ -10,6 +10,12 @@ Version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Workspace map: a small round card shows in the middle of the screen while
+  you move around the workspace. Each open window is a white outline at its
+  exact place. An outline in the accent color shows what the screen sees and
+  moves with it. The card shows when you swipe with three fingers, push an
+  edge with the camera key held, or drag a window. It fades out 2 seconds
+  after you let go.
 - Activity: a GPU view shows each graphics card in the computer. It shows
   the load, video memory, temperature, power, fan and clock speeds, the apps
   that use the card, and a list of details such as clock limits, power
@@ -124,6 +130,15 @@ Version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Spatial sound: apps that play through PipeWire directly, such as VLC, now
+  follow their window. Before, only apps that play through the PulseAudio
+  layer did.
+- Spatial sound: apps that run through XWayland, such as VLC and Steam, now
+  follow their window. Drifter matches them by app name.
+- Spatial sound: surround sound, such as a 5.1 movie, now moves as a whole,
+  speech included. Before, the speech stayed in the middle.
+- Settings > Sound: the list of playing apps for "Keep plain sound for" shows
+  apps that play through PipeWire directly.
 - Settings no longer closes when you scroll on the About page. The live logo
   now asks for one redraw at a time. Before, each scroll added more redraws
   until the desktop dropped the window.

@@ -37,6 +37,7 @@ pub mod keyboard;
 pub mod lang;
 pub mod launchpad;
 pub mod lock;
+pub mod map;
 pub mod menu;
 pub mod mode;
 pub mod motion;

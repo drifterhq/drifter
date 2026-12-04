@@ -76,6 +76,8 @@ command -v bluetoothd >/dev/null 2>&1 || [ -x /usr/lib/bluetooth/bluetoothd ] ||
     || echo "install BlueZ for Bluetooth: bluez and bluez-obexd (Debian, Fedora) or bluez and bluez-utils (Arch)"
 command -v pactl >/dev/null 2>&1 \
     || echo "install pactl so Bluetooth headphones can pick their sound: pulseaudio-utils (Debian, Fedora) or libpulse (Arch)"
+command -v pw-dump >/dev/null 2>&1 && command -v pw-loopback >/dev/null 2>&1 \
+    || echo "install the PipeWire tools for spatial sound: pipewire-utils (Fedora), pipewire-bin (Debian) or pipewire (Arch)"
 
 if [ -x "$here/target/release/drifter" ] && [ -x "$here/target/release/drifter-login" ]; then
     lib=/usr/local/libexec/drifter

@@ -56,6 +56,7 @@ Recommends:     glib2
 Recommends:     grim
 Recommends:     wf-recorder
 Recommends:     pulseaudio-utils
+Recommends:     pipewire-utils
 Recommends:     xsettingsd
 Recommends:     accountsservice
 Recommends:     openssl
