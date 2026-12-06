@@ -315,6 +315,7 @@ impl State {
             vrr_wanted: (false, false),
             vrr_refused: false,
             vrr_idle: None,
+            torn: false,
             vrr_modeset: None,
             paper_seen: 1.0,
             copy_stamp: 0,
@@ -333,6 +334,9 @@ impl State {
             panels,
             awaiting: false,
             warmth: None,
+            finish: None,
+            lit: None,
+            cube: None,
             feedback: None,
             frames: 0,
             last: Instant::now(),
@@ -504,6 +508,7 @@ impl State {
                 transform: turn(head.rotate, head.flip),
             });
             head.compositor.reset_buffers();
+            (head.warmth, head.finish, head.lit, head.cube) = (None, None, None, None);
             out!("screen      {} now {}", head.name, picked.text());
         }
     }
@@ -563,6 +568,7 @@ impl State {
                         transform,
                     });
                 head.compositor.reset_buffers();
+                (head.warmth, head.finish, head.lit, head.cube) = (None, None, None, None);
             }
             head.scale = want.scale;
             head.rotate = want.rotate;
@@ -609,6 +615,9 @@ impl State {
         self.tell_scales();
         self.follow_density();
         self.sync_wlr_outputs(false);
+        if self.heads.iter().any(|head| head.warmth.is_none()) {
+            self.watch_night();
+        }
     }
 
     pub(super) fn follow_density(&mut self) {

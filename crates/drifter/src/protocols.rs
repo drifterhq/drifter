@@ -133,6 +133,8 @@ pub struct Extras {
     _gamma_global: smithay::reexports::wayland_server::backend::GlobalId,
     pub copies: crate::image_copy::Copies,
     _copy_globals: crate::image_copy::Globals,
+    pub looks: crate::color_management::Looks,
+    _looks_global: smithay::reexports::wayland_server::backend::GlobalId,
 }
 
 pub fn trusted(client: &Client) -> bool {
@@ -161,6 +163,8 @@ pub fn start(
         _gamma_global: crate::gamma::global(handle),
         copies: crate::image_copy::Copies::default(),
         _copy_globals: crate::image_copy::globals(handle),
+        looks: crate::color_management::Looks::default(),
+        _looks_global: crate::color_management::global(handle),
         idle: IdleNotifierState::new(handle, events),
         toplevels: ForeignToplevelListState::new_with_filter::<State>(handle, trusted),
         shortcuts: KeyboardShortcutsInhibitState::new::<State>(handle),

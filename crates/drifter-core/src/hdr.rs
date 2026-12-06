@@ -113,6 +113,13 @@ pub fn divisor(sdr: u32) -> u64 {
     (10_000.0 / f64::from(sdr.max(1)) * 4_294_967_296.0).round() as u64
 }
 
+pub fn open_infoframe(screen: Screen, most: f64) -> [u8; 32] {
+    let mut out = infoframe(Screen { most: Some(most), ..screen }, 0);
+    let nits = (most.round().clamp(0.0, 65_535.0) as u16).to_ne_bytes();
+    out[26..28].copy_from_slice(&nits);
+    out
+}
+
 pub fn infoframe(screen: Screen, sdr: u32) -> [u8; 32] {
     let mut out = [0u8; 32];
     out[4] = 2;

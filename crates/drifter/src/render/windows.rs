@@ -108,6 +108,7 @@ impl State {
             (edge.origin.x.round() as i32, edge.origin.y.round() as i32).into(),
             (edge.size.x.round() as i32, edge.size.y.round() as i32).into(),
         );
+        let tones = self.tones_of(&surface);
         elements.extend(client.into_iter().filter_map(|piece| {
             let scaled = RescaleRenderElement::from_element(piece, anchor, zoom * stretch);
             smithay::backend::renderer::element::utils::CropRenderElement::from_element(
@@ -115,7 +116,10 @@ impl State {
                 smithay::utils::Scale::from(1.0),
                 crop,
             )
-            .map(Skin::Clipped)
+            .map(|cut| match super::grade::toned(cut, &tones) {
+                Ok(toned) => Skin::Toned(toned),
+                Err(cut) => Skin::Clipped(cut),
+            })
         }));
         if shadow && !maximized {
             self.cast_shadow(shown, dressed, corners, lit, fade, elements);

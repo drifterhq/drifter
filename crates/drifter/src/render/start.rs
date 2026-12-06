@@ -664,6 +664,7 @@ pub fn open(
         ghosts: Vec::new(),
         stows: std::collections::HashMap::new(),
         genie: None,
+        grades: None,
         minimize_effect: config.motion.minimize,
         paper_reacts: config.workspace.wallpaper_pointer.unwrap_or_else(|| drifter_core::shader::strong_gpu(&gl)),
         paper_smooth: drifter_core::shader::strong_gpu(&gl),

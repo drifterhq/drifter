@@ -29,6 +29,7 @@ pub mod geom;
 pub mod genie;
 pub mod glance;
 pub mod grab;
+pub mod grade;
 pub mod hdr;
 pub mod hud;
 pub mod icon;

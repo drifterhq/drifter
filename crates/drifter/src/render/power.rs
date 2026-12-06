@@ -12,9 +12,11 @@ impl State {
 
     pub(super) fn watch_night(&mut self) {
         self.apply_gammas();
-        let Some(drm) = self.drm.as_ref().filter(|_| self.active) else {
+        if self.drm.is_none() || !self.active {
             return;
-        };
+        }
+        self.drop_broken();
+        let before: Vec<Option<(f64, f64)>> = self.heads.iter().map(|head| head.lit).collect();
         let night = self.night.on
             && drifter_core::night::is_night(
                 self.night.start,
@@ -53,6 +55,26 @@ impl State {
                 log!("drifter: {name} does not say it can show HDR, so it stays SDR");
             }
             if let (Some(sdr), Some(screen)) = (hdr, screen) {
+                let most = screen.most.unwrap_or(1000.0).max(f64::from(sdr));
+                let shaded = self
+                    .drm
+                    .as_ref()
+                    .ok_or_else(|| "there is no drm device".to_string())
+                    .and_then(|drm| hdr_signal(drm, crtc, connector, screen, most))
+                    .and_then(|()| self.finish_pq(index, white, f64::from(sdr), most));
+                match shaded {
+                    Ok(()) => {
+                        log!("drifter: {name} shows HDR, with white at {sdr} nits and a peak of {most:.0} nits");
+                        continue;
+                    }
+                    Err(error) => {
+                        log!("drifter: {name} shows HDR without bright highlights: {error}");
+                        self.finish_none(index);
+                    }
+                }
+                let Some(drm) = self.drm.as_ref() else {
+                    return;
+                };
                 match paint_hdr(drm, crtc, connector, screen, white, sdr) {
                     Ok(()) => {
                         log!("drifter: {name} shows HDR, with white at {sdr} nits");
@@ -61,12 +83,34 @@ impl State {
                     Err(error) => log!("drifter: {name} cannot show HDR: {error}"),
                 }
             }
+            let Some(drm) = self.drm.as_ref() else {
+                return;
+            };
             if let Err(error) = plain_signal(drm, crtc, connector) {
                 log!("drifter: {name} cannot leave HDR: {error}");
             }
-            if let Err(error) = paint_color(drm, crtc, profile.as_ref(), white, night) {
-                log!("drifter: colors on {name}: {error}");
+            let mapped = match paint_color(drm, crtc, profile.as_ref(), white, night) {
+                Ok(mapped) => mapped,
+                Err(error) => {
+                    log!("drifter: colors on {name}: {error}");
+                    false
+                }
+            };
+            let table = profile.filter(|profile| !mapped && profile.can_cube()).zip(chosen);
+            match table {
+                Some((profile, path)) => {
+                    if self.heads[index].cube.as_deref() != Some(path.as_str()) {
+                        self.finish_none(index);
+                        self.cube_wanted(index, path, profile);
+                    }
+                }
+                None => self.finish_none(index),
             }
+        }
+        let after: Vec<Option<(f64, f64)>> = self.heads.iter().map(|head| head.lit).collect();
+        if before != after {
+            self.looks_changed();
+            self.kick_now();
         }
     }
 
@@ -396,6 +440,48 @@ fn paint_hdr(
     Ok(())
 }
 
+fn hdr_signal(
+    drm: &DrmDevice,
+    crtc: crtc::Handle,
+    connector: connector::Handle,
+    screen: drifter_core::hdr::Screen,
+    most: f64,
+) -> Result<(), String> {
+    use smithay::reexports::drm::control::Device as _;
+
+    let wire = props(drm, connector);
+    let space = wire.get("Colorspace").ok_or("the connector has no color space setting")?;
+    let bt2020 = space.choice("BT2020_RGB").ok_or("the connector cannot send BT.2020 color")?;
+    let metadata = wire.get("HDR_OUTPUT_METADATA").ok_or("the connector cannot send HDR metadata")?;
+    let found = stages(drm, crtc);
+    let crtc_props = props(drm, crtc);
+    if let Some((degamma, _)) = found.degamma {
+        let _ = set_blob(drm, crtc, degamma, None);
+    }
+    if let Some(ctm) = found.ctm {
+        let _ = set_blob(drm, crtc, ctm, None);
+    }
+    if let Some((gamma, _)) = found.gamma {
+        let _ = set_blob(drm, crtc, gamma, None);
+    }
+    if let Some((tf, _, plain)) = found.encoder
+        && crtc_props.get("NV_CRTC_REGAMMA_TF").is_some_and(|each| each.value != plain)
+    {
+        let _ = drm.set_property(crtc, tf, plain);
+    }
+    if let Some((divisor, now)) = found.divisor
+        && now != 1 << 32
+    {
+        let _ = drm.set_property(crtc, divisor, 1 << 32);
+    }
+    set_blob(drm, connector, metadata.handle, Some(&mut drifter_core::hdr::open_infoframe(screen, most)))?;
+    if space.value != bt2020 {
+        drm.set_property(connector, space.handle, bt2020)
+            .map_err(|error| format!("the screen refused BT.2020 color: {error}"))?;
+    }
+    Ok(())
+}
+
 fn plain_signal(drm: &DrmDevice, crtc: crtc::Handle, connector: connector::Handle) -> Result<(), String> {
     use smithay::reexports::drm::control::Device as _;
 
@@ -467,7 +553,7 @@ fn paint_color(
     profile: Option<&drifter_core::color::Profile>,
     white: [f64; 3],
     night: bool,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     use smithay::reexports::drm::control::Device as _;
 
     let found = stages(drm, crtc);
@@ -479,7 +565,7 @@ fn paint_color(
         let mut words: Vec<u8> = drifter_core::color::ctm_words(pipe.ctm).iter().flat_map(|word| word.to_ne_bytes()).collect();
         set_blob(drm, crtc, ctm, Some(&mut words))?;
         set_blob(drm, crtc, gamma, Some(&mut lut_bytes(&pipe.gamma)))?;
-        return Ok(());
+        return Ok(true);
     }
     if let Some((degamma, _)) = found.degamma {
         let _ = set_blob(drm, crtc, degamma, None);
@@ -492,11 +578,11 @@ fn paint_color(
         .map(|info| info.gamma_length() as usize)
         .map_err(|error| error.to_string())?;
     if length == 0 {
-        return match night || profile.is_some() {
-            true => Err("this screen has no gamma ramp, so no night light or color profile".to_string()),
-            false => Ok(()),
+        return match night || profile.is_some_and(|profile| profile.vcgt.is_some()) {
+            true => Err("this screen has no gamma ramp, so no night light or calibration curves".to_string()),
+            false => Ok(false),
         };
     }
     let [red, green, blue] = drifter_core::color::calibration(profile, white, length);
-    drm.set_gamma(crtc, &red, &green, &blue).map_err(|error| error.to_string())
+    drm.set_gamma(crtc, &red, &green, &blue).map(|()| false).map_err(|error| error.to_string())
 }

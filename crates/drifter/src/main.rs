@@ -70,6 +70,7 @@ mod ssh;
 mod stats;
 #[cfg(target_os = "linux")]
 mod tearing;
+mod color_management;
 #[cfg(target_os = "linux")]
 mod gamma;
 #[cfg(target_os = "linux")]

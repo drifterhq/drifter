@@ -130,13 +130,12 @@ impl State {
             _ => smithay::wayland::presentation::Refresh::Unknown,
         };
         let clock = smithay::utils::Clock::<smithay::utils::Monotonic>::new();
+        let kind = match head.torn {
+            true => Kind::HwClock | Kind::HwCompletion,
+            false => Kind::Vsync | Kind::HwClock | Kind::HwCompletion,
+        };
         match seen {
-            Some((time, sequence)) => feedback.presented::<_, smithay::utils::Monotonic>(
-                time,
-                refresh,
-                sequence,
-                Kind::Vsync | Kind::HwClock | Kind::HwCompletion,
-            ),
+            Some((time, sequence)) => feedback.presented::<_, smithay::utils::Monotonic>(time, refresh, sequence, kind),
             None => feedback.presented(clock.now(), refresh, 0, Kind::empty()),
         }
     }
@@ -297,7 +296,7 @@ impl State {
                 .collect();
             let State { heads, renderer, .. } = self;
             let head = &mut heads[index];
-            match head.compositor.render_frame(renderer, &shown, clear, false, None) {
+            match head.compositor.render_frame(renderer, &shown, clear, false, None, head.finish.as_mut()) {
                 Ok((true, _)) => continue,
                 Ok((false, _)) => {}
                 Err(error) => {

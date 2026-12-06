@@ -7,10 +7,12 @@ use smithay::backend::drm::DrmDeviceFd;
 use smithay::backend::drm::compositor::{DrmCompositor, FrameFlags};
 use smithay::backend::drm::exporter::gbm::GbmFramebufferExporter;
 use smithay::backend::renderer::damage::OutputDamageTracker;
-use smithay::backend::renderer::element::{Id, RenderElement, RenderElementStates};
+use smithay::backend::renderer::element::texture::TextureRenderElement;
+use smithay::backend::renderer::element::{Element, Id, Kind, RenderElement, RenderElementStates, UnderlyingStorage};
 use smithay::backend::renderer::gles::{
-    GlesError, GlesFrame, GlesMapping, GlesRenderer, GlesTarget, GlesTexture,
+    GlesError, GlesFrame, GlesMapping, GlesRenderer, GlesTarget, GlesTexProgram, GlesTexture, Uniform, ffi,
 };
+use smithay::backend::renderer::utils::{CommitCounter, DamageBag, DamageSet, OpaqueRegions};
 use smithay::backend::renderer::pixman::{
     PixmanError, PixmanFrame, PixmanMapping, PixmanRenderer, PixmanTarget, PixmanTexture,
 };
@@ -50,6 +52,214 @@ pub struct Headless {
     drawn: bool,
 }
 
+#[derive(Clone)]
+pub struct Recipe {
+    pub program: GlesTexProgram,
+    pub uniforms: Vec<Uniform<'static>>,
+    pub cube: Option<GlesTexture>,
+}
+
+pub trait Tones: Renderer {
+    fn tone(frame: &mut Self::Frame<'_, '_>, recipe: Option<&Recipe>);
+}
+
+impl Tones for Painter {
+    fn tone(frame: &mut PaintFrame<'_, '_>, recipe: Option<&Recipe>) {
+        let PaintFrame::Gles(frame) = frame else {
+            return;
+        };
+        let Some(recipe) = recipe else {
+            frame.clear_tex_program_override();
+            return;
+        };
+        if let Some(cube) = &recipe.cube {
+            let id = cube.tex_id();
+            let _ = frame.with_context(|gl| unsafe {
+                gl.ActiveTexture(ffi::TEXTURE1);
+                gl.BindTexture(ffi::TEXTURE_2D, id);
+                gl.TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_MIN_FILTER, ffi::LINEAR as i32);
+                gl.TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_MAG_FILTER, ffi::LINEAR as i32);
+                gl.TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_WRAP_S, ffi::CLAMP_TO_EDGE as i32);
+                gl.TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_WRAP_T, ffi::CLAMP_TO_EDGE as i32);
+                gl.ActiveTexture(ffi::TEXTURE0);
+            });
+        }
+        frame.override_default_tex_program(recipe.program.clone(), recipe.uniforms.clone());
+    }
+}
+
+pub struct Toned<E> {
+    inner: E,
+    recipe: Recipe,
+}
+
+impl<E> Toned<E> {
+    pub fn new(inner: E, recipe: Recipe) -> Toned<E> {
+        Toned { inner, recipe }
+    }
+}
+
+impl<E: Element> Element for Toned<E> {
+    fn id(&self) -> &Id {
+        self.inner.id()
+    }
+
+    fn current_commit(&self) -> CommitCounter {
+        self.inner.current_commit()
+    }
+
+    fn location(&self, scale: Scale<f64>) -> Point<i32, Physical> {
+        self.inner.location(scale)
+    }
+
+    fn src(&self) -> Rectangle<f64, BufferCoord> {
+        self.inner.src()
+    }
+
+    fn transform(&self) -> Transform {
+        self.inner.transform()
+    }
+
+    fn geometry(&self, scale: Scale<f64>) -> Rectangle<i32, Physical> {
+        self.inner.geometry(scale)
+    }
+
+    fn damage_since(&self, scale: Scale<f64>, commit: Option<CommitCounter>) -> DamageSet<i32, Physical> {
+        self.inner.damage_since(scale, commit)
+    }
+
+    fn opaque_regions(&self, scale: Scale<f64>) -> OpaqueRegions<i32, Physical> {
+        self.inner.opaque_regions(scale)
+    }
+
+    fn alpha(&self) -> f32 {
+        self.inner.alpha()
+    }
+
+    fn kind(&self) -> Kind {
+        self.inner.kind()
+    }
+}
+
+impl<R, E> RenderElement<R> for Toned<E>
+where
+    R: Renderer + Tones,
+    E: RenderElement<R>,
+{
+    fn draw(
+        &self,
+        frame: &mut R::Frame<'_, '_>,
+        src: Rectangle<f64, BufferCoord>,
+        dst: Rectangle<i32, Physical>,
+        damage: &[Rectangle<i32, Physical>],
+        opaque_regions: &[Rectangle<i32, Physical>],
+    ) -> Result<(), R::Error> {
+        R::tone(frame, Some(&self.recipe));
+        let drawn = self.inner.draw(frame, src, dst, damage, opaque_regions);
+        R::tone(frame, None);
+        drawn
+    }
+
+    fn underlying_storage(&self, _renderer: &mut R) -> Option<UnderlyingStorage<'_>> {
+        None
+    }
+}
+
+pub struct Finish {
+    canvas: Canvas,
+    tracker: OutputDamageTracker,
+    drawn: bool,
+    bag: DamageBag<i32, BufferCoord>,
+    id: Id,
+    size: Size<i32, BufferCoord>,
+    transform: Transform,
+    pub recipe: Recipe,
+    pub room: f64,
+    pub broken: Option<String>,
+}
+
+impl Finish {
+    pub fn new(
+        painter: &mut Painter,
+        source: OutputModeSource,
+        wide: bool,
+        recipe: Recipe,
+        room: f64,
+    ) -> Result<Finish, String> {
+        let OutputModeSource::Static { size, transform, .. } = source else {
+            return Err("the screen has no fixed size".to_string());
+        };
+        if painter.is_pixman() {
+            return Err("the software renderer has no color pass".to_string());
+        }
+        let size: Size<i32, BufferCoord> = (size.w, size.h).into();
+        let format = match wide {
+            true => Fourcc::Abgr16161616f,
+            false => Fourcc::Abgr8888,
+        };
+        let mut canvas = painter.canvas(format, size).map_err(|e| format!("no buffer for the color pass: {e}"))?;
+        painter
+            .bind(&mut canvas)
+            .map(|_| ())
+            .map_err(|e| format!("the graphics card cannot draw into the color pass buffer: {e}"))?;
+        Ok(Finish {
+            canvas,
+            tracker: OutputDamageTracker::from_mode_source(source),
+            drawn: false,
+            bag: DamageBag::new(4),
+            id: Id::new(),
+            size,
+            transform,
+            recipe,
+            room,
+            broken: None,
+        })
+    }
+
+    fn pass<E: RenderElement<Painter>>(
+        &mut self,
+        renderer: &mut Painter,
+        elements: &[E],
+        clear: Color32F,
+        watch: Option<&Id>,
+    ) -> Result<(Toned<TextureRenderElement<Tex>>, Option<usize>), String> {
+        let age = usize::from(self.drawn);
+        let (changed, seen) = {
+            let mut target = renderer.bind(&mut self.canvas).map_err(|e| e.to_string())?;
+            let result = self
+                .tracker
+                .render_output(renderer, &mut target, age, elements, clear)
+                .map_err(|e| format!("{e:?}"))?;
+            let seen = watch
+                .and_then(|id| result.states.states.get(id))
+                .map(|state| state.visible_area);
+            (result.damage.is_some_and(|damage| !damage.is_empty()), seen)
+        };
+        if changed || !self.drawn {
+            self.bag.add([Rectangle::from_size(self.size)]);
+        }
+        self.drawn = true;
+        let Canvas::Gles(texture) = &self.canvas else {
+            return Err("the color pass needs the GL renderer".to_string());
+        };
+        let piece = TextureRenderElement::from_texture_with_damage(
+            self.id.clone(),
+            renderer.context_id(),
+            (0.0, 0.0),
+            Tex::Gles(texture.clone()),
+            1,
+            self.transform,
+            None,
+            None,
+            None,
+            Some(vec![Rectangle::from_size(self.size)]),
+            self.bag.snapshot(),
+            Kind::Unspecified,
+        );
+        Ok((Toned::new(piece, self.recipe.clone()), seen))
+    }
+}
+
 macro_rules! each {
     ($scanout:expr, $compositor:ident => $body:expr, $screen:ident => $other:expr) => {
         match $scanout {
@@ -86,7 +296,25 @@ impl Scanout {
         clear: Color32F,
         eager: bool,
         watch: Option<&Id>,
+        finish: Option<&mut Finish>,
     ) -> Result<(bool, Option<usize>), String> {
+        if let Some(finish) = finish.filter(|finish| finish.broken.is_none() && !self.is_offscreen()) {
+            let done = finish.pass(renderer, elements, clear, watch).and_then(|(piece, seen)| {
+                let pieces = [piece];
+                each!(self, compositor => {
+                    compositor.use_tearing(eager && compositor.tearing_supported());
+                    compositor
+                        .render_frame(renderer, &pieces, clear, FrameFlags::empty())
+                        .map(|result| (result.is_empty, seen))
+                        .map_err(|e| e.to_string())
+                },
+                _screen => Err("an offscreen head has no color pass".to_string()))
+            });
+            match done {
+                Ok(done) => return Ok(done),
+                Err(error) => finish.broken = Some(error),
+            }
+        }
         let flags = match eager {
             true => FrameFlags::DEFAULT | FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY,
             false => FrameFlags::DEFAULT,
@@ -96,10 +324,13 @@ impl Scanout {
                 .and_then(|id| states.states.get(id))
                 .map(|state| state.visible_area)
         };
-        each!(self, compositor => compositor
-        .render_frame(renderer, elements, clear, flags)
-        .map(|result| (result.is_empty, area(&result.states)))
-        .map_err(|e| e.to_string()),
+        each!(self, compositor => {
+            compositor.use_tearing(eager && compositor.tearing_supported());
+            compositor
+                .render_frame(renderer, elements, clear, flags)
+                .map(|result| (result.is_empty, area(&result.states)))
+                .map_err(|e| e.to_string())
+        },
         screen => {
             let age = usize::from(screen.drawn);
             let mut target = renderer.bind(&mut screen.canvas).map_err(|e| e.to_string())?;
@@ -112,6 +343,33 @@ impl Scanout {
             screen.drawn = true;
             Ok((empty, seen))
         })
+    }
+
+    pub fn deepen(
+        &mut self,
+        gbm: &smithay::backend::allocator::gbm::GbmDevice<DrmDeviceFd>,
+        formats: &FormatSet,
+        deep: bool,
+    ) -> bool {
+        use smithay::backend::allocator::gbm::GbmBufferFlags;
+        let Scanout::Gbm(compositor) = self else {
+            return false;
+        };
+        let wanted: &[Fourcc] = match deep {
+            true => &[Fourcc::Xrgb2101010, Fourcc::Xbgr2101010],
+            false => &[Fourcc::Xrgb8888, Fourcc::Argb8888],
+        };
+        if wanted.contains(&compositor.format()) {
+            return true;
+        }
+        wanted.iter().any(|code| {
+            let allocator = GbmAllocator::new(gbm.clone(), GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT);
+            compositor.use_format(allocator, formats.iter().copied(), *code).is_ok()
+        })
+    }
+
+    pub fn can_tear(&self) -> bool {
+        each!(self, compositor => compositor.tearing_supported(), _screen => false)
     }
 
     pub fn vrr_on(&self) -> bool {

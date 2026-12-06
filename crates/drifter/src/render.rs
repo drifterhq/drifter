@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::paint::{Painter, Scanout, Tex};
+use crate::paint::{Painter, Scanout, Tex, Tones};
 
 mod activity;
 mod airdrop;
@@ -24,6 +24,7 @@ mod fade;
 mod follow;
 mod genie;
 mod ghost;
+mod grade;
 mod heads;
 mod launchpad;
 mod lease;
@@ -145,10 +146,11 @@ use smithay::backend::renderer::{ImportAll, RendererSuper, element::render_eleme
 use smithay::backend::renderer::element::utils::RescaleRenderElement;
 
 render_elements! {
-    pub Piece<R> where R: ImportAll;
+    pub Piece<R> where R: ImportAll + Tones;
     Texture=TextureRenderElement<<R as RendererSuper>::TextureId>,
     Client=RescaleRenderElement<WaylandSurfaceRenderElement<R>>,
     Clipped=smithay::backend::renderer::element::utils::CropRenderElement<RescaleRenderElement<WaylandSurfaceRenderElement<R>>>,
+    Toned=crate::paint::Toned<smithay::backend::renderer::element::utils::CropRenderElement<RescaleRenderElement<WaylandSurfaceRenderElement<R>>>>,
 }
 
 type Skin = Piece<Painter>;
@@ -198,6 +200,7 @@ struct Head {
     vrr_wanted: (bool, bool),
     vrr_refused: bool,
     vrr_idle: Option<Instant>,
+    torn: bool,
     vrr_modeset: Option<bool>,
     paper_seen: f64,
     copy_stamp: u64,
@@ -218,6 +221,9 @@ struct Head {
     frames: u32,
     last: Instant,
     warmth: Option<(u32, Option<String>, Option<u32>)>,
+    finish: Option<crate::paint::Finish>,
+    lit: Option<(f64, f64)>,
+    cube: Option<String>,
     feedback: Option<smithay::desktop::utils::OutputPresentationFeedback>,
 }
 
@@ -740,6 +746,7 @@ pub struct State {
     ghosts: Vec<ghost::Ghost>,
     stows: std::collections::HashMap<u64, genie::Stow>,
     genie: Option<Option<smithay::backend::renderer::gles::GlesTexProgram>>,
+    grades: Option<Option<grade::Grades>>,
     minimize_effect: drifter_core::Minimize,
     paper_reacts: bool,
     paper_smooth: bool,
@@ -1403,7 +1410,7 @@ impl State {
         let head = &mut heads[at];
         let (empty, seen) = head
             .compositor
-            .render_frame(renderer, &shown, clear, tearing, watch.as_ref())
+            .render_frame(renderer, &shown, clear, tearing, watch.as_ref(), head.finish.as_mut())
             .map_err(|e| {
                 if frames == 0 {
                     format!(
@@ -1447,6 +1454,7 @@ impl State {
         })?;
         head.frames += 1;
         head.awaiting = true;
+        head.torn = tearing && head.compositor.can_tear();
         self.gather_feedback(at);
         let head = &mut self.heads[at];
         if head.compositor.is_offscreen() {

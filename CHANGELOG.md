@@ -10,6 +10,15 @@ Version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- HDR for apps: video players and games can send HDR pictures to an HDR
+  screen. Drifter shows them with bright highlights and wide color, and other
+  windows keep their normal brightness. On a screen without HDR, Drifter maps
+  the HDR picture down to the range the screen can show.
+- Tearing for games: a full-screen game that asks for it shows each frame at
+  once and does not wait for the screen refresh. This lowers input delay. If
+  the graphics card refuses, the frame shows at the next refresh as before.
+- Color profiles made from lookup tables now correct the full color of the
+  screen. Before, Drifter used only their calibration curves.
 - Workspace map: a small round card shows in the middle of the screen while
   you move around the workspace. Each open window is a white outline at its
   exact place. An outline in the accent color shows what the screen sees and
