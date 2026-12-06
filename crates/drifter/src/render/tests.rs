@@ -623,28 +623,46 @@ fn the_power_alert_drains() {
 }
 
 #[test]
-fn the_hover_highlight_slides_between_control_tiles() {
-    let mut run = start("lit", &Config::default(), None);
+fn the_hover_highlight_slides_between_control_rows() {
+    let mut config = Config::default();
+    config.motion.hide_top = false;
+    let mut run = start("lit", &config, None);
+    run.screen.state.set(Edge::Top, true);
+    run.screen.state.kick_now();
+    pump(&mut run.screen, |state| state.drawers.iter().all(|drawer| drawer.settled()) && state.clock.is_some());
+    run.screen.state.blue_now(Ok(fake_blue(false)));
+    run.screen.state.toggle_control();
+    pump(&mut run.screen, |state| state.control.as_ref().is_some_and(|open| open.art.is_some()) && !state.fades_busy());
+    run.screen.state.list_toggle(super::ctllist::Owner::Bluetooth);
+    pump(&mut run.screen, |state| !state.blue_moving() || state.radio.now.as_ref().is_some_and(|blue| blue.searching));
+    settle(&mut run, 500);
     let state = &mut run.screen.state;
     let look = state.control_look();
-    let origin = Vec2::new(200.0, 80.0);
-    let mut panel = super::centers::Panel::new(Rect::new(origin, look.size()), &Default::default());
-    panel.art = state.plain.clone();
-    panel.last = 0;
-    state.control = Some(panel);
-    let first = look.tile_rect(drifter_core::control::Tile::ALL[0]);
-    let second = look.tile_rect(drifter_core::control::Tile::ALL[1]);
+    let origin = state.control.as_ref().expect("the panel is open").rect.origin;
+    let items = state.shown_items().to_vec();
+    let picks: Vec<usize> = (0..items.len()).filter(|at| items[*at].picks()).collect();
+    assert!(picks.len() >= 2, "the list has two rows to pick");
+    let first = drifter_core::rows::lit_rect(look.item_rect(&items, picks[0]));
+    let second = drifter_core::rows::lit_rect(look.item_rect(&items, picks[1]));
     state.pointer_to(origin + first.center());
     state.hover_rows();
-    let lit = state.lit.as_ref().expect("a tile lights up");
+    let lit = state.lit.as_ref().expect("a row lights up");
     assert_eq!(lit.pane, super::fade::Pane::Control);
     assert_eq!(lit.to, Rect::new(origin + first.origin, first.size));
     state.pointer_to(origin + second.center());
     state.hover_rows();
     let (_, drawn, _) = state.lit_rect().expect("still lit");
     assert_eq!(state.lit.as_ref().unwrap().to, Rect::new(origin + second.origin, second.size));
-    assert!(drawn.origin.x < origin.x + second.origin.x, "it slides over instead of jumping");
+    assert!(drawn.origin.y < origin.y + second.origin.y, "it slides over instead of jumping");
     assert!(state.lit_moving());
+    let tile = look.tile_rect(drifter_core::control::Tile::ALL[0]);
+    state.pointer_to(origin + tile.center());
+    state.hover_rows();
+    assert_eq!(
+        state.lit.as_ref().unwrap().to,
+        Rect::new(origin + second.origin, second.size),
+        "a tile is not a target for the highlight"
+    );
 }
 
 #[test]
@@ -1017,7 +1035,10 @@ fn a_closed_panel_fades_out_then_leaves_no_trace() {
         level: 0.8,
         muted: false,
     });
-    pump(&mut run.screen, |state| state.hud.is_some() && !state.fades_busy());
+    pump(&mut run.screen, |state| state.hud.is_some());
+    run.screen.state.watch_panes(Instant::now());
+    assert!(run.screen.state.fades_busy(), "the HUD fades in");
+    pump(&mut run.screen, |state| !state.fades_busy());
     let open = run.shot("pane-open");
     assert_ne!(open.rgba, closed.rgba, "the HUD shows");
     run.screen.state.hud = None;

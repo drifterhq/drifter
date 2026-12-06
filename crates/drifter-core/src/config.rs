@@ -2249,14 +2249,18 @@ mod tests {
 
     #[test]
     fn a_relative_path_is_read_next_to_the_config() {
+        let folder = std::env::temp_dir().join(format!("drifter-beside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(folder.join("conf")).unwrap();
+        std::fs::create_dir_all(folder.join("img")).unwrap();
+        std::fs::write(folder.join("img/cursor.png"), "").unwrap();
         let config = Config {
-            base: PathBuf::from("/home/dh/src/drifter/conf"),
+            base: folder.join("conf"),
             ..Config::default()
         };
-        assert_eq!(
-            config.beside(Path::new("../img/cursor.png")),
-            PathBuf::from("/home/dh/src/drifter/conf/../img/cursor.png")
-        );
+        let found = config.beside(Path::new("../img/cursor.png"));
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(found, folder.join("conf/../img/cursor.png"));
     }
 
     #[test]

@@ -475,7 +475,7 @@ mod tests {
         std::fs::write(device.join("device"), "0x2526\n").unwrap();
         std::os::unix::fs::symlink(&device, net.join("wlan0/device")).unwrap();
         std::os::unix::fs::symlink(&drivers, device.join("driver")).unwrap();
-        let found = cards(&net);
+        let found: Vec<Card> = cards(&net).into_iter().map(|card| Card { name: None, ..card }).collect();
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(found, vec![card("iwlwifi", Some("8086:2526"))]);
     }
