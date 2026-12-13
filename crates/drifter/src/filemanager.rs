@@ -2,6 +2,8 @@ use std::path::PathBuf;
 
 use smithay::reexports::calloop::channel::{Channel, Sender as LoopSender, channel as loop_channel};
 
+use crate::keep::{Life, Service, held};
+
 const NAME: &str = "org.freedesktop.FileManager1";
 const PATH: &str = "/org/freedesktop/FileManager1";
 
@@ -13,15 +15,16 @@ pub enum Show {
 
 pub fn start() -> Result<Channel<Show>, String> {
     let (shows, shown) = loop_channel::<Show>();
-    std::thread::Builder::new()
-        .name("drifter-filemanager".to_string())
-        .spawn(move || serve(shows))
-        .map_err(|e| format!("cannot start the file manager service: {e}"))?;
+    let shows = std::sync::Mutex::new(shows);
+    crate::keep::keep(Service::new("drifter-filemanager", NAME, PATH), move |life, service| {
+        let shows = held(&shows).clone();
+        serve(life, service, shows)
+    })?;
     Ok(shown)
 }
 
-fn serve(shows: LoopSender<Show>) {
-    let address = match crate::tray::bus_address() {
+fn serve(life: &Life, service: &Service, shows: LoopSender<Show>) {
+    let address = match service.address() {
         Ok(address) => address,
         Err(error) => {
             log!("drifter: no file manager service: {error}");
@@ -29,19 +32,20 @@ fn serve(shows: LoopSender<Show>) {
         }
     };
     let built = zbus::blocking::connection::Builder::address(address.as_str())
-        .and_then(|builder| builder.name(NAME))
         .and_then(|builder| builder.serve_at(PATH, Server { shows }))
         .and_then(|builder| builder.build());
-    let _connection = match built {
+    let connection = match built {
         Ok(connection) => connection,
         Err(error) => {
             log!("drifter: no file manager service: {error}");
             return;
         }
     };
-    loop {
-        std::thread::park();
+    if let Err(error) = crate::keep::own(&connection, NAME) {
+        log!("drifter: no file manager service: {error}");
+        return;
     }
+    life.rest();
 }
 
 fn paths(uris: &[String]) -> Vec<PathBuf> {

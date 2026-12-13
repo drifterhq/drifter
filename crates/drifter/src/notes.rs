@@ -1,7 +1,7 @@
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex};
 
 use drifter_core::Image;
 use drifter_core::notify::{self, Note};
@@ -9,6 +9,8 @@ use smithay::reexports::calloop::channel::{
     Channel, Sender as LoopSender, channel as loop_channel,
 };
 use zbus::zvariant::{OwnedValue, Structure, Value};
+
+use crate::keep::{Life, Service, held};
 
 const NAME: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
@@ -50,10 +52,12 @@ pub fn start() -> Result<(Notes, Channel<Event>), String> {
     let (reply_tx, reply_rx) = channel::<Reply>();
     let next = Arc::new(AtomicU32::new(1));
     let counter = next.clone();
-    std::thread::Builder::new()
-        .name("drifter-notes".to_string())
-        .spawn(move || serve(counter, event_tx, reply_rx))
-        .map_err(|e| format!("cannot start the notification thread: {e}"))?;
+    let events = Mutex::new(event_tx);
+    let replies = Mutex::new(reply_rx);
+    crate::keep::keep(Service::new("drifter-notes", NAME, PATH), move |life, service| {
+        let events = held(&events).clone();
+        serve(life, service, counter.clone(), events, &replies)
+    })?;
     Ok((
         Notes {
             replies: reply_tx,
@@ -63,8 +67,14 @@ pub fn start() -> Result<(Notes, Channel<Event>), String> {
     ))
 }
 
-fn serve(next: Arc<AtomicU32>, events: LoopSender<Event>, replies: Receiver<Reply>) {
-    let address = match crate::tray::bus_address() {
+fn serve(
+    life: &Life,
+    service: &Service,
+    next: Arc<AtomicU32>,
+    events: LoopSender<Event>,
+    replies: &Mutex<Receiver<Reply>>,
+) {
+    let address = match service.address() {
         Ok(address) => address,
         Err(error) => {
             log!("drifter: no notifications: {error}");
@@ -73,7 +83,6 @@ fn serve(next: Arc<AtomicU32>, events: LoopSender<Event>, replies: Receiver<Repl
     };
     let server = Server { next, events };
     let built = zbus::blocking::connection::Builder::address(address.as_str())
-        .and_then(|builder| builder.name(NAME))
         .and_then(|builder| builder.serve_at(PATH, server))
         .and_then(|builder| builder.build());
     let connection = match built {
@@ -83,7 +92,16 @@ fn serve(next: Arc<AtomicU32>, events: LoopSender<Event>, replies: Receiver<Repl
             return;
         }
     };
-    for reply in replies {
+    if let Err(error) = crate::keep::own(&connection, NAME) {
+        log!("drifter: no notifications: {error}");
+        return;
+    }
+    while !life.over() {
+        let reply = match held(replies).recv_timeout(crate::keep::BEAT) {
+            Ok(reply) => reply,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
         let sent = match reply {
             Reply::Closed(id, reason) => connection.emit_signal(
                 None::<&str>,

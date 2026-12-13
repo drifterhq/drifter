@@ -1,14 +1,18 @@
-use std::collections::HashMap;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::collections::{HashMap, VecDeque};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 use drifter_core::image::Image;
 use smithay::reexports::calloop::channel::{Channel, SyncSender, sync_channel};
 
+use crate::keep::{Life, Service, held};
+
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 const WATCHER_PATH: &str = "/StatusNotifierWatcher";
 const ITEM: &str = "org.kde.StatusNotifierItem";
+const MENU: &str = "com.canonical.dbusmenu";
 const PATIENCE: std::time::Duration = std::time::Duration::from_secs(1);
+const QUEUE: usize = 256;
 
 #[derive(Clone)]
 pub struct Icon {
@@ -70,17 +74,22 @@ impl Tray {
 }
 
 pub fn start() -> Result<(Tray, Channel<Update>), String> {
+    start_on(Service::new("drifter-tray", WATCHER, WATCHER_PATH))
+}
+
+fn start_on(service: Service) -> Result<(Tray, Channel<Update>), String> {
     let (icon_tx, icon_rx) = sync_channel::<Update>(8);
     let (job_tx, job_rx) = channel();
     let items: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
 
-    let serving = items.clone();
-    let asking = job_tx.clone();
-    let sender = icon_tx.clone();
-    std::thread::Builder::new()
-        .name("drifter-tray".to_string())
-        .spawn(move || serve(serving, sender, asking, job_rx))
-        .map_err(|e| format!("cannot start the tray thread: {e}"))?;
+    let asking = Mutex::new(job_tx.clone());
+    let sender = Mutex::new(icon_tx);
+    let jobs = Mutex::new(job_rx);
+    crate::keep::keep(service, move |life, service| {
+        let wake = held(&sender).clone();
+        let look = held(&asking).clone();
+        serve(life, service, items.clone(), wake, look, &jobs)
+    })?;
 
     Ok((Tray { jobs: job_tx }, icon_rx))
 }
@@ -120,7 +129,7 @@ impl Watcher {
             _ => service.to_string(),
         };
 
-        let mut items = self.items.lock().unwrap();
+        let mut items = held(&self.items);
         if !items.contains(&full) {
             items.push(full);
         }
@@ -132,7 +141,7 @@ impl Watcher {
 
     #[zbus(property)]
     fn registered_status_notifier_items(&self) -> Vec<String> {
-        self.items.lock().unwrap().clone()
+        held(&self.items).clone()
     }
 
     #[zbus(property)]
@@ -163,9 +172,31 @@ fn owned_by(service: &str, name: &str) -> bool {
     split(service).0 == name
 }
 
+fn reach<P>(
+    connection: &zbus::blocking::Connection,
+    name: String,
+    path: P,
+    face: &'static str,
+) -> Option<zbus::blocking::Proxy<'static>>
+where
+    P: TryInto<zbus::zvariant::ObjectPath<'static>>,
+    P::Error: Into<zbus::Error>,
+{
+    zbus::blocking::proxy::Builder::<zbus::blocking::Proxy<'static>>::new(connection)
+        .destination(name)
+        .ok()?
+        .path(path)
+        .ok()?
+        .interface(face)
+        .ok()?
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .ok()
+}
+
 fn read_icon(connection: &zbus::blocking::Connection, service: &str) -> Option<Icon> {
     let (name, path) = split(service);
-    let proxy = zbus::blocking::Proxy::new(connection, name.clone(), path, ITEM).ok()?;
+    let proxy = reach(connection, name.clone(), path, ITEM)?;
 
     let found = pixmap(&proxy).map(|image| (image, false)).or_else(|| named(&proxy));
     let placeholder = found.is_none();
@@ -264,11 +295,10 @@ fn read_menu(
     use zbus::zvariant::{OwnedObjectPath, Value};
 
     let (name, path) = split(service);
-    let item = zbus::blocking::Proxy::new(connection, name.clone(), path, ITEM).ok()?;
+    let item = reach(connection, name.clone(), path, ITEM)?;
     let menu_path: OwnedObjectPath = item.get_property("Menu").ok()?;
 
-    let menu =
-        zbus::blocking::Proxy::new(connection, name, menu_path, "com.canonical.dbusmenu").ok()?;
+    let menu = reach(connection, name, menu_path, MENU)?;
     let _ = menu.call_method("AboutToShow", &(parent,));
     if parent != 0 {
         let now = std::time::SystemTime::now()
@@ -456,15 +486,13 @@ fn read_icons(connection: &zbus::blocking::Connection, names: &[String]) -> Vec<
 
 fn choose(connection: &zbus::blocking::Connection, service: &str, id: i32) {
     let (name, path) = split(service);
-    let Ok(item) = zbus::blocking::Proxy::new(connection, name.clone(), path, ITEM) else {
+    let Some(item) = reach(connection, name.clone(), path, ITEM) else {
         return;
     };
     let Ok(menu_path) = item.get_property::<zbus::zvariant::OwnedObjectPath>("Menu") else {
         return;
     };
-    let Ok(menu) =
-        zbus::blocking::Proxy::new(connection, name, menu_path, "com.canonical.dbusmenu")
-    else {
+    let Some(menu) = reach(connection, name, menu_path, MENU) else {
         return;
     };
     let now = std::time::SystemTime::now()
@@ -485,7 +513,7 @@ fn poke(
     y: i32,
 ) -> bool {
     let (name, path) = split(service);
-    let Ok(proxy) = zbus::blocking::Proxy::new(connection, name, path, ITEM) else {
+    let Some(proxy) = reach(connection, name, path, ITEM) else {
         return false;
     };
     let method = match click {
@@ -529,23 +557,17 @@ fn send_menu(
 }
 
 fn serve(
+    life: &Life,
+    service: &Service,
     items: Arc<Mutex<Vec<String>>>,
     wake: SyncSender<Update>,
     look: Sender<Job>,
-    jobs: Receiver<Job>,
+    jobs: &Mutex<Receiver<Job>>,
 ) {
-    let address = match bus_address() {
+    let address = match service.address() {
         Ok(address) => address,
         Err(error) => {
             log!("drifter: no tray: {error}");
-            return;
-        }
-    };
-
-    let mut builder = match zbus::blocking::connection::Builder::address(address.as_str()) {
-        Ok(builder) => builder.method_timeout(PATIENCE),
-        Err(error) => {
-            log!("drifter: no tray: {address}: {error}");
             return;
         }
     };
@@ -554,53 +576,56 @@ fn serve(
         items: items.clone(),
         look: look.clone(),
     };
-
-    builder = match builder.name(WATCHER) {
-        Ok(builder) => builder,
-        Err(error) => {
-            log!("drifter: no tray: {error}");
-            return;
-        }
-    };
-    builder = match builder.serve_at(WATCHER_PATH, watcher) {
-        Ok(builder) => builder,
-        Err(error) => {
-            log!("drifter: no tray: {error}");
-            return;
-        }
-    };
-
-    let connection = match builder.build() {
+    let built = zbus::blocking::connection::Builder::address(address.as_str())
+        .map(|builder| builder.method_timeout(PATIENCE))
+        .and_then(|builder| builder.serve_at(WATCHER_PATH, watcher))
+        .and_then(|builder| builder.build());
+    let connection = match built {
         Ok(connection) => connection,
         Err(error) => {
-            log!("drifter: no tray: {error}");
-            log!("drifter: {address} may already have a tray owning {WATCHER}");
+            log!("drifter: no tray: {address}: {error}");
             return;
         }
     };
+    if let Err(error) = crate::keep::own(&connection, WATCHER) {
+        log!("drifter: no tray: {error}");
+        log!("drifter: {address} may already have a tray owning {WATCHER}");
+        return;
+    }
 
     out!("tray        {address}");
     out!("            owns {WATCHER}");
 
-    let watching = connection.clone();
-    let names = items.clone();
-    let ping = wake.clone();
-    std::thread::Builder::new()
-        .name("drifter-tray-signals".to_string())
-        .spawn(move || watch_signals(watching, names, ping))
-        .ok();
+    listen(&connection, life, &items, &look);
+    if !held(&items).is_empty() {
+        let _ = look.send(Job::Look);
+    }
 
-    loop {
-        let Ok(job) = jobs.recv() else {
-            log!("drifter: the tray stopped listening");
-            return;
+    let mut waiting: VecDeque<Job> = VecDeque::new();
+    let mut shown = None;
+    while !life.over() {
+        let job = match waiting.pop_front() {
+            Some(job) => job,
+            None => match held(jobs).recv_timeout(crate::keep::BEAT) {
+                Ok(job) => job,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => {
+                    log!("drifter: the tray stopped listening");
+                    break;
+                }
+            },
         };
 
         match job {
             Job::Look => {
-                let names = items.lock().unwrap().clone();
+                let behind: Vec<Job> = held(jobs).try_iter().collect();
+                waiting.extend(behind.into_iter().filter(|job| !matches!(job, Job::Look)));
+                let names = held(&items).clone();
                 let icons = read_icons(&connection, &names);
-                out!("drifter: tray has {} icon(s)", icons.len());
+                if shown != Some(icons.len()) {
+                    shown = Some(icons.len());
+                    out!("drifter: tray has {} icon(s)", icons.len());
+                }
                 let _ = wake.send(Update::Icons(icons));
             }
             Job::Menu(service, trail, x, y, ink) => {
@@ -625,51 +650,70 @@ fn serve(
             }
         }
     }
+    let _ = connection.close();
 }
 
-fn watch_signals(
-    connection: zbus::blocking::Connection,
-    items: Arc<Mutex<Vec<String>>>,
-    wake: SyncSender<Update>,
+fn listen(
+    connection: &zbus::blocking::Connection,
+    life: &Life,
+    items: &Arc<Mutex<Vec<String>>>,
+    look: &Sender<Job>,
 ) {
-    let rule = zbus::MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .build();
-
-    let Ok(messages) = zbus::blocking::MessageIterator::for_match_rule(rule, &connection, None)
-    else {
-        return;
-    };
-
-    for message in messages.flatten() {
-        let header = message.header();
-        let Some(interface) = header.interface() else {
-            continue;
+    let rules = [
+        format!("type='signal',interface='{ITEM}'"),
+        "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged'"
+            .to_string(),
+    ];
+    for rule in rules {
+        let heard = zbus::MatchRule::try_from(rule.as_str())
+            .and_then(|rule| zbus::blocking::MessageIterator::for_match_rule(rule, connection, Some(QUEUE)));
+        let messages = match heard {
+            Ok(messages) => messages,
+            Err(error) => {
+                log!("drifter: the tray cannot hear {rule}: {error}");
+                continue;
+            }
         };
-        let member = header.member().map(|m| m.as_str().to_string());
-
-        let mut changed = false;
-        if interface.as_str() == ITEM {
-            changed = true;
+        let (life, items, look) = (life.clone(), items.clone(), look.clone());
+        let spawned = std::thread::Builder::new()
+            .name("drifter-tray-signals".to_string())
+            .spawn(move || {
+                for message in messages {
+                    let Ok(message) = message else {
+                        break;
+                    };
+                    if life.over() {
+                        break;
+                    }
+                    if changed(&message, &items) && look.send(Job::Look).is_err() {
+                        break;
+                    }
+                }
+            });
+        if let Err(error) = spawned {
+            log!("drifter: the tray cannot hear {rule}: {error}");
         }
-        if interface.as_str() == "org.freedesktop.DBus"
-            && member.as_deref() == Some("NameOwnerChanged")
-            && let Ok((name, _old, new)) = message.body().deserialize::<(String, String, String)>()
-            && new.is_empty()
-        {
-            let mut list = items.lock().unwrap();
+    }
+}
+
+fn changed(message: &zbus::Message, items: &Mutex<Vec<String>>) -> bool {
+    let header = message.header();
+    let face = header.interface().map(|face| face.as_str().to_string());
+    match face.as_deref() {
+        Some(ITEM) => true,
+        Some("org.freedesktop.DBus") => {
+            let Ok((name, _old, new)) = message.body().deserialize::<(String, String, String)>() else {
+                return false;
+            };
+            if !new.is_empty() {
+                return false;
+            }
+            let mut list = held(items);
             let before = list.len();
             list.retain(|service| !owned_by(service, &name));
-            changed = list.len() != before;
+            list.len() != before
         }
-
-        if !changed {
-            continue;
-        }
-
-        let names = items.lock().unwrap().clone();
-        let icons = read_icons(&connection, &names);
-        let _ = wake.send(Update::Icons(icons));
+        _ => false,
     }
 }
 
@@ -685,6 +729,67 @@ mod tests {
     }
 
     use super::*;
+
+    struct Flood;
+
+    #[zbus::interface(name = "org.kde.StatusNotifierItem")]
+    impl Flood {
+        #[zbus(property)]
+        fn id(&self) -> String {
+            "flood".to_string()
+        }
+
+        #[zbus(property)]
+        fn title(&self) -> String {
+            "Flood".to_string()
+        }
+    }
+
+    #[test]
+    fn a_flood_of_signals_leaves_the_tray_answering() {
+        use crate::keep::tests::{bus, until};
+        use std::time::Duration;
+
+        let bus = bus();
+        let service = Service {
+            address: Some(bus.address.clone()),
+            ..Service::new("drifter-tray", WATCHER, WATCHER_PATH)
+        };
+        let (_tray, updates) = start_on(service).unwrap();
+        std::thread::spawn(move || while updates.recv().is_ok() {});
+
+        let item = zbus::blocking::connection::Builder::address(bus.address.as_str())
+            .map(|builder| builder.method_timeout(Duration::from_secs(2)))
+            .and_then(|builder| builder.serve_at("/StatusNotifierItem", Flood))
+            .and_then(|builder| builder.build())
+            .unwrap();
+        let register = || {
+            item.call_method(Some(WATCHER), WATCHER_PATH, Some(WATCHER), "RegisterStatusNotifierItem", &("/StatusNotifierItem",))
+                .is_ok()
+        };
+        assert!(until(Duration::from_secs(5), register), "the item registers");
+
+        for _ in 0..2000 {
+            item.emit_signal(None::<&str>, "/StatusNotifierItem", ITEM, "NewIcon", &()).unwrap();
+            item.emit_signal(None::<&str>, "/", "org.drifter.Noise1", "Hum", &()).unwrap();
+        }
+
+        let me = format!("{}/StatusNotifierItem", item.unique_name().unwrap());
+        let listed = || {
+            item.call_method(
+                Some(WATCHER),
+                WATCHER_PATH,
+                Some("org.freedesktop.DBus.Properties"),
+                "Get",
+                &(WATCHER, "RegisteredStatusNotifierItems"),
+            )
+            .ok()
+            .and_then(|reply| reply.body().deserialize::<zbus::zvariant::OwnedValue>().ok())
+            .and_then(|value| Vec::<String>::try_from(value).ok())
+            .is_some_and(|items| items == [me.clone()])
+        };
+        assert!(until(Duration::from_secs(10), listed), "the watcher still answers after the flood");
+    }
 
     #[test]
     fn a_tray_tip_never_shows_a_bus_name() {

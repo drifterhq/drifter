@@ -34,6 +34,8 @@ mod disks;
 #[cfg(target_os = "linux")]
 mod greeter;
 #[cfg(target_os = "linux")]
+mod keep;
+#[cfg(target_os = "linux")]
 mod keyring;
 #[cfg(target_os = "linux")]
 mod logind;
