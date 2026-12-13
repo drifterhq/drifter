@@ -3,6 +3,8 @@ use std::sync::{Arc, Mutex};
 
 use smithay::reexports::calloop::channel::{Channel, Sender as LoopSender, channel as loop_channel};
 
+use crate::keep::{Life, Service, held};
+
 const NAME: &str = "org.drifter.AirDrop";
 const PATH: &str = "/org/drifter/AirDrop";
 
@@ -22,15 +24,16 @@ pub struct Shared {
 
 pub fn start(shared: Arc<Mutex<Shared>>) -> Result<Channel<Event>, String> {
     let (events, heard) = loop_channel::<Event>();
-    std::thread::Builder::new()
-        .name("drifter-airdrop".to_string())
-        .spawn(move || serve(events, shared))
-        .map_err(|e| format!("cannot start the AirDrop service: {e}"))?;
+    let events = Mutex::new(events);
+    crate::keep::keep(Service::new("drifter-airdrop", NAME, PATH), move |life, service| {
+        let events = held(&events).clone();
+        serve(life, service, events, shared.clone())
+    })?;
     Ok(heard)
 }
 
-fn serve(events: LoopSender<Event>, shared: Arc<Mutex<Shared>>) {
-    let address = match crate::tray::bus_address() {
+fn serve(life: &Life, service: &Service, events: LoopSender<Event>, shared: Arc<Mutex<Shared>>) {
+    let address = match service.address() {
         Ok(address) => address,
         Err(error) => {
             log!("drifter: no AirDrop service: {error}");
@@ -38,19 +41,20 @@ fn serve(events: LoopSender<Event>, shared: Arc<Mutex<Shared>>) {
         }
     };
     let built = zbus::blocking::connection::Builder::address(address.as_str())
-        .and_then(|builder| builder.name(NAME))
         .and_then(|builder| builder.serve_at(PATH, Server { events, shared }))
         .and_then(|builder| builder.build());
-    let _connection = match built {
+    let connection = match built {
         Ok(connection) => connection,
         Err(error) => {
             log!("drifter: no AirDrop service: {error}");
             return;
         }
     };
-    loop {
-        std::thread::park();
+    if let Err(error) = crate::keep::own(&connection, NAME) {
+        log!("drifter: no AirDrop service: {error}");
+        return;
     }
+    life.rest();
 }
 
 struct Server {
