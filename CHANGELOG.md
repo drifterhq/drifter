@@ -139,6 +139,8 @@ Version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Password prompt: the password field now shows a blinking cursor. This is
+  true for the prompt that allows a change and for the Wi-Fi password prompt.
 - Spatial sound: apps that play through PipeWire directly, such as VLC, now
   follow their window. Before, only apps that play through the PulseAudio
   layer did.

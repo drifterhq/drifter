@@ -197,6 +197,8 @@ impl State {
             error: None,
             busy: false,
             shaken: None,
+            typed: Instant::now(),
+            caret: None,
         });
         self.paint_prompt();
     }
@@ -214,6 +216,8 @@ impl State {
             error: again.then(|| drifter_core::lang::t("Wrong password. Try again.").to_string()),
             busy: false,
             shaken: again.then(Instant::now),
+            typed: Instant::now(),
+            caret: None,
         };
         let same = self
             .prompts
@@ -347,6 +351,7 @@ impl State {
             }
             LockKey::Other | LockKey::Up | LockKey::Down | LockKey::Left | LockKey::Right => return,
         }
+        pending.typed = Instant::now();
         self.paint_prompt();
     }
 
@@ -384,6 +389,17 @@ impl State {
         }
         let look = drifter_core::prompt::Look::themed(&self.palette);
         let rect = look.rect(self.screen, &ask, &font);
+        let spot = look.caret_rect(&ask, &font);
+        let pixel = drifter_core::Image {
+            width: 1,
+            height: 1,
+            rgba: vec![look.accent[0], look.accent[1], look.accent[2], 255],
+        };
+        let held = self.prompts.first_mut().and_then(|pending| pending.caret.take()).map(|(art, _)| art);
+        let art = held.or_else(|| upload(&mut self.renderer, Some(&pixel), "password caret").ok().flatten());
+        if let Some(pending) = self.prompts.first_mut() {
+            pending.caret = art.map(|art| (art, spot));
+        }
         self.paint_in_lane(
             "password prompt",
             |state| Some(&mut state.prompt_lane),
@@ -669,6 +685,16 @@ impl State {
         self.pane_elements(super::fade::Pane::Switch, elements);
     }
 
+}
+
+pub(super) struct Pending {
+    pub(super) asker: Asker,
+    pub(super) pad: Pad,
+    pub(super) error: Option<String>,
+    pub(super) busy: bool,
+    pub(super) shaken: Option<Instant>,
+    pub(super) typed: Instant,
+    pub(super) caret: Option<(TextureBuffer<Tex>, Rect)>,
 }
 
 pub(super) enum Asker {

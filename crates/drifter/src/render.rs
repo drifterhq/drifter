@@ -376,14 +376,7 @@ struct Card {
     frosted: f64,
 }
 
-struct Pending {
-    asker: overlays::Asker,
-    pad: Pad,
-    error: Option<String>,
-    busy: bool,
-    shaken: Option<Instant>,
-}
-
+use overlays::Pending;
 
 struct Popover {
     items: Vec<Item>,
@@ -903,6 +896,9 @@ impl State {
         }
         if self.alert.is_some() && self.window_pace > 0.0 {
             return Some(EBB_TICK);
+        }
+        if !self.prompts.is_empty() {
+            return Some(drifter_core::lock::BLINK / 2);
         }
         if let Some(hud) = self.hud.as_ref() {
             return Some(hud.until.saturating_duration_since(Instant::now()).max(TICK));

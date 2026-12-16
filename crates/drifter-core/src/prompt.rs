@@ -145,6 +145,12 @@ impl Look {
         Rect::new(Vec2::new(self.pad, top), Vec2::new(size.x - self.pad * 2.0, self.field))
     }
 
+    pub fn caret_rect(&self, ask: &Ask, font: &Font) -> Rect {
+        let field = self.field_rect(self.size(ask, font), font.line_height().ceil());
+        let x = field.origin.x + 9.0 + ask.typed.min(MOST_DOTS) as f64 * 13.0;
+        Rect::new(Vec2::new(x, field.center().y - 9.0), Vec2::new(2.0, 18.0))
+    }
+
     fn half(&self, size: Vec2) -> f64 {
         (size.x - self.pad * 2.0 - 10.0) / 2.0
     }

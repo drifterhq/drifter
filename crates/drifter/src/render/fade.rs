@@ -244,7 +244,18 @@ impl State {
                         (t * std::f64::consts::TAU * 3.0).sin() * 9.0 * (1.0 - t) * (1.0 - t)
                     });
                 let rect = &Rect::new(rect.origin + Vec2::new(shake, 0.0), rect.size);
-                let mut layers = vec![Layer::new(art, *rect, Shadow::Modal(drifter_core::prompt::Look::themed(&self.palette).radius))];
+                let mut layers = Vec::new();
+                if let Some(pending) = self.prompts.first()
+                    && let Some((caret, spot)) = pending.caret.as_ref()
+                    && !pending.busy
+                    && pending.typed.elapsed().as_millis() / drifter_core::lock::BLINK.as_millis() % 2 == 0
+                {
+                    layers.push(Layer {
+                        source: Some(Rect::new(Vec2::ZERO, Vec2::splat(1.0))),
+                        ..Layer::new(caret, Rect::new(rect.origin + spot.origin, spot.size), Shadow::None)
+                    });
+                }
+                layers.push(Layer::new(art, *rect, Shadow::Modal(drifter_core::prompt::Look::themed(&self.palette).radius)));
                 if let Some(haze) = self.prompt_haze.as_ref() {
                     layers.push(Layer {
                         scales: false,
